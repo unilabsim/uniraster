@@ -8,14 +8,12 @@ import numpy as np
 import pytest
 import torch
 import unisim
-from unisim.errors import UnsupportedCapabilityError
-from unisim.perception.batch_render import CameraAxes, CameraSpec, RenderSceneDescription
+from unisim.perception.batch_render import CameraSpec, RenderSceneDescription
 from unisim.perception.descriptors import GeomType
 
 import uniraster
 from uniraster._scene import convert_scene, primitive_mesh
 from uniraster.batch_render import SplitSpaceBatchRenderer
-from uniraster.sensors.config import SplitSpaceCameraCfg
 
 
 def _camera(**overrides) -> CameraSpec:
@@ -49,25 +47,13 @@ def test_public_entry_point_and_capabilities() -> None:
     assert renderer.renderer_type == "uniraster"
     assert renderer.output_spec.shape == (3, 2, 12, 16, 4)
     capabilities = renderer.get_render_capabilities()
-    assert not capabilities.supports_host_readback
-    assert not capabilities.supports_pose_sync
     assert capabilities.supports_tensor_pose_sync
     assert capabilities.supports_tensor_render
-    assert capabilities.camera_axes == (CameraAxes.OPENGL,)
     assert capabilities.supports_meshes
     assert not capabilities.supports_transparency
     assert not capabilities.supports_camera_filter
     assert not capabilities.supports_cuda_graph
-    with pytest.raises(ValueError, match="unknown camera axes"):
-        _camera(axes="ros")
     renderer.close()
-
-
-def test_standalone_camera_config_is_opengl_only() -> None:
-    cfg = SplitSpaceCameraCfg(capsule_path="unused")
-    assert cfg.convention == "opengl"
-    with pytest.raises(ValueError, match="only the OpenGL convention"):
-        SplitSpaceCameraCfg(capsule_path="unused", convention="ros")
 
 
 def test_box_half_extents_and_multiple_geoms_share_one_body() -> None:
@@ -176,10 +162,6 @@ def test_tensor_hot_path_has_no_host_transfer_or_synchronization(monkeypatch) ->
         renderer.update_pose_tensor(pose)
         renderer.render_tensor(origins)
         renderer.render_tensor(origins, env_ids)
-    with pytest.raises(UnsupportedCapabilityError, match="device-only"):
-        renderer.render()
-    with pytest.raises(UnsupportedCapabilityError, match="supports_pose_sync"):
-        renderer.update_pose(np.zeros((2, 1, 3)), np.tile([1.0, 0.0, 0.0, 0.0], (2, 1, 1)))
     renderer.close()
 
 

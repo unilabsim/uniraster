@@ -11,13 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from unisim.errors import BackendError, UnsupportedCapabilityError
+from unisim.errors import BackendError
 from unisim.perception.batch_render import (
     BatchRenderer,
-    CameraAxes,
     CameraSpec,
     RendererCapabilities,
-    RenderResult,
     RenderSceneDescription,
     RenderTensorResult,
 )
@@ -40,8 +38,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
 
     renderer_type = "uniraster"
     _render_capabilities = RendererCapabilities(
-        supports_host_readback=False,
-        supports_pose_sync=False,
         supports_dynamic_bodies=True,
         supports_primitives=True,
         supports_meshes=True,
@@ -55,7 +51,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         torch_devices=("cuda",),
         stream_event_ownership="caller",
         supports_cuda_graph=False,
-        camera_axes=(CameraAxes.OPENGL,),
         camera_chunking="adaptive",
     )
 
@@ -179,15 +174,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._build_sensor(scene, tuple(bound))
         self._cameras = tuple(bound)
 
-    def render(
-        self,
-        env_ids: Sequence[int] | np.ndarray | None = None,
-        env_origins: np.ndarray | None = None,
-    ) -> RenderResult:
-        raise UnsupportedCapabilityError(
-            "uniraster is device-only; use update_pose_tensor() and render_tensor()"
-        )
-
     def render_tensor(
         self,
         env_origins: Any | None = None,
@@ -195,7 +181,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
     ) -> RenderTensorResult:
         import torch
 
-        self._require_ready()
+        self._require_bound_cameras()
         if self._tensor_layout is None:
             raise BackendError("uniraster requires bind_pose_layout before render_tensor")
         origins = self._validate_tensor_origins(env_origins, torch)
@@ -330,7 +316,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 fov_deg=cameras[0].spec.fov_y,
                 offset_pos=(0.0, 0.0, 0.0),
                 offset_quat_wxyz=(1.0, 0.0, 0.0, 0.0),
-                convention="opengl",
                 max_depth_m=max_far,
                 cams_per_world=self._num_cameras,
                 max_scratch_cams=self._max_scratch_cams,
@@ -483,9 +468,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         if self._cameras is None or self._sensor is None:
             raise BackendError("uniraster requires bind_cameras before rendering")
         return self._cameras
-
-    def _require_ready(self) -> None:
-        self._require_bound_cameras()
 
 
 def create_batch_renderer(

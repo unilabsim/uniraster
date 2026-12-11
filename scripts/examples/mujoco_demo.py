@@ -234,7 +234,6 @@ def attach_uniraster_to_mujoco(
     mount_body_name: str | None = None,
     offset_pos: tuple[float, float, float] = (0.0, 0.0, 0.0),
     offset_quat_wxyz: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
-    convention: str = "opengl",
     device: str | torch.device = "auto",
 ) -> MuJoCoSplitSpaceBridge:
     """Attaches SplitSpace to MuJoCo; on macOS `auto` selects Metal with CPU physics.
@@ -267,7 +266,6 @@ def attach_uniraster_to_mujoco(
         fov_deg=fov_deg,
         offset_pos=offset_pos,
         offset_quat_wxyz=offset_quat_wxyz,
-        convention=convention,
     )
     sensor = SplitSpaceSensor(cfg=cfg, num_envs=num_envs, device=requested_device, dynamic_meshes=reg)
     return MuJoCoSplitSpaceBridge(sensor=sensor, body_ids=body_ids, mount_body_id=mount_id, device=requested_device)

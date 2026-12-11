@@ -21,16 +21,11 @@ class SplitSpaceCameraCfg:
     fov_deg: float = 78.0
     offset_pos: tuple[float, float, float] = (0.28, 0.0, 0.12)
     offset_quat_wxyz: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
-    convention: str = "opengl"
     max_depth_m: float = 25.0
     exposure_scale: float = 0.98
     contact_shadow: bool = False
     cams_per_world: int = 1
     max_scratch_cams: int = 8192
-
-    def __post_init__(self) -> None:
-        if self.convention.lower() != "opengl":
-            raise ValueError("UniRaster cameras support only the OpenGL convention")
 
     @classmethod
     def from_pinhole_params(
@@ -42,7 +37,6 @@ class SplitSpaceCameraCfg:
         horizontal_aperture: float,
         offset_pos: tuple[float, float, float],
         offset_quat_wxyz: tuple[float, float, float, float],
-        convention: str = "opengl",
         cams_per_world: int = 1,
     ) -> SplitSpaceCameraCfg:
         hfov_deg = 2.0 * math.atan(
@@ -55,7 +49,6 @@ class SplitSpaceCameraCfg:
             fov_deg=hfov_deg,
             offset_pos=offset_pos,
             offset_quat_wxyz=offset_quat_wxyz,
-            convention=convention,
             cams_per_world=cams_per_world,
         )
 
