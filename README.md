@@ -34,28 +34,32 @@ uniraster smoke-test --num-envs 1024   # add --device metal on macOS
 ## 🚀 Quick start
 
 ```python
-from unisim import PoseTensorView, create_batch_renderer
+import uniraster
+from unisim import PoseTensorView
 
-renderer = create_batch_renderer(
-    "uniraster",
+# Cold path: project the canonical visual scene and its cameras from the backend.
+scene = backend.get_render_scene_description()
+cameras = backend.get_render_cameras(("front",), width=128, height=128)
+renderer = uniraster.create_batch_renderer(
     num_envs=64,
     num_cameras=1,
     width=128,
     height=128,
     device="cuda:0",
 )
-scene = backend.get_render_scene_description()
-cameras = backend.get_render_cameras(("front",), width=128, height=128)
 
 renderer.materialize(scene)
 renderer.bind_pose_layout(scene.body_names)
 renderer.bind_cameras(cameras)  # bakes the shared Scene Capsule
-renderer.update_pose_tensor(PoseTensorView(scene.body_names, body_pos_w, body_quat_w))
-result = renderer.render_tensor(env_origins=env_origins)
+
+# Hot path: bind the simulated body poses and render on the caller's stream.
+poses = backend.get_tracked_body_views(scene.body_names)
+renderer.update_pose_tensor(PoseTensorView(scene.body_names, poses.pos_w, poses.quat_w))
+result = renderer.render_tensor()
 rgbd = result.rgbd  # [64, 1, 128, 128, 4]: RGB in [0, 1], channel 3 is z-depth (m)
 ```
 
-`result.rgbd` is reused on the next call with the same row count; copy it to keep frames across calls. You can also instantiate `uniraster.create_batch_renderer(...)` directly with the same arguments.
+`result.rgbd` is reused on the next call with the same row count; copy it to keep frames across calls. `poses` above are the tracked-body views of an MJWarp backend created with `body_state_required=True`; [`scripts/examples/unisim_mjwarp_render_smoke.py`](scripts/examples/unisim_mjwarp_render_smoke.py) is a complete example. `unisim.create_batch_renderer("uniraster", ...)` dispatches to the same renderer once UniSim marks the plugin `available`.
 
 ## 🛠️ Development
 

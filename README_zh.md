@@ -34,28 +34,32 @@ uniraster smoke-test --num-envs 1024   # macOS 可加 --device metal
 ## 🚀 快速上手
 
 ```python
-from unisim import PoseTensorView, create_batch_renderer
+import uniraster
+from unisim import PoseTensorView
 
-renderer = create_batch_renderer(
-    "uniraster",
+# 冷路径：从 backend 投影标准视觉场景及其相机。
+scene = backend.get_render_scene_description()
+cameras = backend.get_render_cameras(("front",), width=128, height=128)
+renderer = uniraster.create_batch_renderer(
     num_envs=64,
     num_cameras=1,
     width=128,
     height=128,
     device="cuda:0",
 )
-scene = backend.get_render_scene_description()
-cameras = backend.get_render_cameras(("front",), width=128, height=128)
 
 renderer.materialize(scene)
 renderer.bind_pose_layout(scene.body_names)
 renderer.bind_cameras(cameras)  # 烘焙共享 Scene Capsule
-renderer.update_pose_tensor(PoseTensorView(scene.body_names, body_pos_w, body_quat_w))
-result = renderer.render_tensor(env_origins=env_origins)
+
+# 热路径：绑定仿真得到的刚体位姿，并在调用方的 stream 上渲染。
+poses = backend.get_tracked_body_views(scene.body_names)
+renderer.update_pose_tensor(PoseTensorView(scene.body_names, poses.pos_w, poses.quat_w))
+result = renderer.render_tensor()
 rgbd = result.rgbd  # [64, 1, 128, 128, 4]：RGB 位于 [0, 1]，第 4 通道为 z-depth（米）
 ```
 
-相同行数的下一次调用会复用 `result.rgbd`，需要跨调用保留画面时请自行复制。也可使用相同参数直接调用 `uniraster.create_batch_renderer(...)`。
+相同行数的下一次调用会复用 `result.rgbd`，需要跨调用保留画面时请自行复制。上文的 `poses` 是以 `body_state_required=True` 创建的 MJWarp backend 返回的 tracked-body 视图，完整示例见 [`scripts/examples/unisim_mjwarp_render_smoke.py`](scripts/examples/unisim_mjwarp_render_smoke.py)。UniSim 将插件标记为 `available` 后，`unisim.create_batch_renderer("uniraster", ...)` 会分发到同一个渲染器。
 
 ## 🛠️ 开发
 
