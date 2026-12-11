@@ -111,10 +111,13 @@ def render(renderer, backend, body_names: tuple[str, ...]) -> Any:
     return renderer.render_tensor()
 
 
-def check_frames(frames: torch.Tensor, positions: torch.Tensor, top: unisim.CameraSpec) -> list[str]:
+def check_frames(
+    frames: torch.Tensor, positions: torch.Tensor, cameras: tuple[unisim.CameraSpec, ...]
+) -> list[str]:
     """Return the failures of one frame batch; an empty list means it is sound."""
     failures: list[str] = []
     num_envs, num_cameras, height, width, _ = frames.shape
+    top = cameras[[spec.name for spec in cameras].index("top")]
     if frames.dtype != torch.float16:
         failures.append(f"frames have dtype {frames.dtype}, expected float16")
     if not bool(torch.isfinite(frames).all()):
@@ -145,7 +148,7 @@ def check_frames(frames: torch.Tensor, positions: torch.Tensor, top: unisim.Came
 
     # The overhead camera looks straight down, so the top point of each settled
     # object has an analytic pixel and depth. All worlds are checked at once.
-    index = CAMERAS.index(top.name)
+    index = cameras.index(top)
     focal = 0.5 * height / np.tan(np.deg2rad(top.fov_y) / 2.0)
     worlds = torch.arange(num_envs, device=frames.device)
     for body_index, (body, half_height, channel) in enumerate(OBJECTS):
@@ -185,8 +188,11 @@ def main() -> int:
     parser.add_argument("--worlds", type=int, nargs="+", default=[256, 1024])
     parser.add_argument("--size", type=int, nargs="+", default=[128, 256])
     parser.add_argument("--iters", type=int, default=50)
+    parser.add_argument("--cameras", nargs="+", default=list(CAMERAS), help="scene cameras to bind")
     parser.add_argument("--device", default="cuda:0")
     arguments = parser.parse_args()
+    if "top" not in arguments.cameras:
+        parser.error("--cameras must include 'top', which the pose check looks through")
 
     directory = Path(tempfile.mkdtemp(prefix="uniraster_mjwarp_render_smoke_"))
     model_file = directory / "scene.xml"
@@ -206,7 +212,7 @@ def main() -> int:
             body_names = scene.body_names
             control = torch.zeros((num_envs, backend.num_actuators), dtype=torch.float32, device="cuda")
             for size in arguments.size:
-                cameras = backend.get_render_cameras(CAMERAS, width=size, height=size)
+                cameras = backend.get_render_cameras(arguments.cameras, width=size, height=size)
                 torch.cuda.reset_peak_memory_stats()
                 renderer = uniraster.create_batch_renderer(
                     num_envs=num_envs,
@@ -234,7 +240,7 @@ def main() -> int:
                         f"  {num_envs} worlds x {len(cameras)} cameras x {size}x{size}: "
                         f"{tuple(frames.shape)} {frames.dtype} {frames.device}"
                     )
-                    failures = check_frames(frames, poses.pos_w.clone(), cameras[0])
+                    failures = check_frames(frames, poses.pos_w.clone(), cameras)
                     render_seconds = seconds_per_call(step, arguments.iters)
                     physics_seconds = seconds_per_call(step_with_physics, arguments.iters)
                     peak_gib = torch.cuda.max_memory_allocated() / 1024**3
