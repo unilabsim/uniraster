@@ -15,7 +15,8 @@ UniRaster 实现了 UniSim 的 `BatchRenderer` 契约：从单一标准视觉场
 
 ## ✨ 亮点
 
-- 🚀 **轻松安装** —— Python `3.11+` 下 `pip install uniraster` 即可使用；Linux CUDA（`sm_80+`）与 macOS Metal 开箱即用，其他平台自动回退 JIT 编译。
+- 🚀 **轻松安装** —— Python `3.11+` 下 `pip install uniraster` 即可使用，提供 Linux CUDA（`sm_80`–`sm_120`）与 macOS Metal（`universal2`）预编译包。
+- 🖥️ **多平台支持** —— 覆盖 Linux 下的 NVIDIA 数据中心卡与 RTX 显卡、macOS 下的 Apple Silicon 与 Intel Mac，并为 Windows 和 ARM Linux 提供自动源码编译回退。
 - ⚙️ **零图形管线** —— 原生支持数据中心卡（A100、H100、L40S）与 RTX 显卡，无需图形驱动或显示服务。
 - 🌍 **一个场景，所有世界共用** —— 全部环境共享同一个只读 Scene Capsule。
 - ⚡ **纯设备端热路径** —— 在调用方 stream 上输出持久化 `(num_envs, num_cameras, H, W, 4)` FP16 RGB-D，无主机回读。
