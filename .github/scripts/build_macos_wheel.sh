@@ -22,6 +22,9 @@ otool -L src/uniraster/_bin/libuniraster_metal.dylib
 
 rm -rf dist_raw
 uv build --wheel --out-dir dist_raw
+uvx --from wheel wheel tags --remove \
+  --platform-tag "macosx_${MACOSX_DEPLOYMENT_TARGET//./_}_universal2" \
+  dist_raw/*.whl
 uvx --from delocate delocate-wheel \
   --require-archs "arm64 x86_64" \
   --require-target-macos-version "${MACOSX_DEPLOYMENT_TARGET}" \
