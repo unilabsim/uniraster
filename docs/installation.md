@@ -11,8 +11,8 @@ UniRaster is a pure-CUDA embodied visual and physical interaction engine. Unlike
 | **Datacenter GPUs (Non-RTX)** | NVIDIA **A100**, **A800** (`sm_80`), **H100**, **H800**, **H20** (`sm_90`), **L40S** (`sm_89`) | Primary target; zero RT-Core dependency |
 | **Workstation GPUs (RTX)** | NVIDIA **RTX 3090 / A6000** (`sm_86`), **RTX 4090 / 6000 Ada** (`sm_89`), **RTX 5090** (`sm_120`) | Full compatibility on Linux & Windows |
 | **Operating System** | Linux (`x86_64` / `aarch64`), Windows 10/11 (`x64`), macOS for Metal |  |
-| **Python** | `3.10` and newer | Matches modern PyTorch |
-| **CUDA Toolkit** | CUDA `11.8` or `12.1` – `12.8` (`nvcc` in `PATH` or `$CUDA_HOME`) | Required once per GPU architecture for kernel compilation |
+| **Python** | `3.11` and newer | Matches modern PyTorch and UniLab |
+| **CUDA Toolkit** | Optional at runtime; CUDA `12.1`+ (`nvcc` in `PATH` or `$CUDA_HOME`) only for JIT fallback or custom builds | Precompiled Linux x86_64 wheels statically link the CUDA 12.8 runtime |
 | **PyTorch** | `torch >= 2.1` (CUDA build matching your driver) | Zero-copy tensor pointers passed directly to `SplitSpace` |
 
 ---
@@ -31,9 +31,9 @@ Inside an existing virtual environment, `python -m pip install uniraster` remain
 uv pip install "uniraster[mujoco,media]"
 ```
 
-The default installation automatically compiles an architecture-exact binary (`-O3 --use_fast_math -arch=sm_XX`) on first GPU launch and caches it in `$UNIRASTER_CACHE_DIR`.
+On Linux x86_64 (NVIDIA `sm_80`–`sm_120`, with PTX forward compatibility) and macOS (`universal2` for Apple Silicon and Intel), PyPI ships precompiled wheels that work out of the box without `nvcc` or Xcode Command Line Tools. On other platforms, or when `force_recompile=True`, UniRaster compiles an architecture-exact binary (`-O3 --use_fast_math -arch=sm_XX`) from the bundled sources on first GPU launch and caches it in `$UNIRASTER_CACHE_DIR`.
 
-Verify your installation and compile the `SplitSpace` CUDA shared library for your active GPU:
+Verify your installation and the precompiled (or JIT-compiled) `SplitSpace` library for your active GPU:
 
 ```bash
 uniraster info

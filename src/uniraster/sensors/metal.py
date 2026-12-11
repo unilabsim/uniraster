@@ -14,7 +14,7 @@ import ctypes
 import os
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
 import torch
@@ -287,7 +287,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
     def close(self) -> None:
         self._native.close()
 
-    def __enter__(self) -> MetalSplitSpaceSensor:  # noqa: PYI034 - Python 3.10 has no typing.Self
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_args: object) -> None:

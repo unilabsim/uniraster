@@ -30,9 +30,9 @@ GitHub 仓库、PyPI 分发名、Python 包名、CLI 和 UniSim 插件 ID 统一
 uv pip install uniraster
 ```
 
-UniSim CUDA 插件需要支持 CUDA 的 PyTorch、NVIDIA `sm_80` 或更新架构的 GPU，以及
-`nvcc`。wheel 包含原生源码，首次使用时为当前 GPU 编译。预编译方法和独立 Metal
-支持见[安装文档](docs/installation.md)。
+Linux x86_64（CUDA `sm_80`–`sm_120`，无需安装 `nvcc`）和 macOS（Metal universal2
+预编译包）可直接通过预编译 wheel 开箱即用；其他平台会在首次使用时自动为当前 GPU
+编译包内原生源码。手动预编译方法和 Metal 支持见[安装文档](docs/installation.md)。
 
 开发时请连同固定版本的 UniSim 契约子模块一起克隆：
 

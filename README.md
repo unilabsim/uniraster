@@ -32,10 +32,10 @@ identity are all named `uniraster`.
 uv pip install uniraster
 ```
 
-A CUDA-capable PyTorch installation, an NVIDIA `sm_80` or newer GPU, and `nvcc` are
-required for the UniSim CUDA plugin. Native sources are included in the wheel and
-compiled for the active GPU on first use. See [the installation guide](docs/installation.md)
-for ahead-of-time builds and the standalone Metal support.
+Precompiled wheels work out of the box on Linux x86_64 (CUDA `sm_80`–`sm_120`, no
+`nvcc` required) and macOS (`universal2` Metal backend). Other platforms fall back
+to compiling the bundled native sources for the active GPU on first use. See
+[the installation guide](docs/installation.md) for ahead-of-time builds and Metal support.
 
 For development, clone with the pinned UniSim contract submodule:
 

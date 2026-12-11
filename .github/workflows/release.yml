@@ -1,25 +1,227 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  build-dists:
+    name: Build and verify release distributions
+    timeout-minutes: 15
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: false
+      - name: Verify tag matches project version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          project_version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          tag_version="${GITHUB_REF_NAME#v}"
+          test "$tag_version" = "$project_version" || {
+            echo "Tag v$tag_version does not match pyproject.toml version $project_version" >&2
+            exit 1
+          }
+      - name: Verify CI passed for tagged commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          successful_runs="$(gh api \
+            "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
+          test "$successful_runs" -gt 0 || {
+            echo "No successful ci.yml run found for tagged commit $GITHUB_SHA" >&2
+            echo "Wait for CI to pass before creating the release tag." >&2
+            exit 1
+          }
+      - name: Build source distribution and universal wheel
+        run: uv build --sdist --wheel --out-dir dist
+      - name: Verify the wheel is a pure-Python universal wheel with native sources
+        shell: bash
+        run: |
+          wheel="$(ls dist/*.whl)"
+          case "$(basename "$wheel")" in
+            uniraster-*-py3-none-any.whl) ;;
+            *) echo "Expected a py3-none-any wheel, got: $wheel" >&2; exit 1 ;;
+          esac
+          python3 - "$wheel" <<'EOF'
+          import re
+          import sys
+          import zipfile
+
+          wheel = sys.argv[1]
+          names = zipfile.ZipFile(wheel).namelist()
+          banned_suffix = re.compile(r"\.(so|pyd|dylib|dll)$")
+          banned = [n for n in names if banned_suffix.search(n)]
+          banned += [n for n in names if n.startswith(("tests/", ".github/"))]
+          assert not banned, f"wheel contains non-runtime content: {banned}"
+          required = [
+              "uniraster/__init__.py",
+              "uniraster/_version.py",
+              "uniraster/_csrc/splitspace_kernels.cu",
+              "uniraster/_csrc/splitspace_kernels.h",
+              "uniraster/_csrc/splitspace_kernels.metal",
+              "uniraster/_csrc/splitspace_metal.mm",
+          ]
+          missing = [n for n in required if n not in names]
+          assert not missing, f"wheel is missing required files: {missing}"
+          EOF
+      - name: Check distribution metadata
+        run: uvx --from twine twine check dist/*
+      - name: Install the freshly built source distribution
+        run: |
+          uv venv .package-venv
+          uv pip install --python .package-venv/bin/python "setuptools>=77" wheel numpy
+          uv pip install --python .package-venv/bin/python --reinstall --no-deps --no-build-isolation \
+            --no-binary uniraster --no-cache --find-links dist --no-index uniraster
+      - name: Smoke test installed source distribution
+        run: |
+          .package-venv/bin/python -c "import uniraster; from importlib.metadata import version; assert uniraster.__version__ == version('uniraster')"
+          .package-venv/bin/uniraster info > /dev/null
+      - name: Install the freshly built wheel only (no sdist fallback)
+        run: >-
+          uv pip install --python .package-venv/bin/python --reinstall --no-deps
+          --only-binary :all: --no-cache --find-links dist --no-index uniraster
+      - name: Smoke test installed wheel
+        run: |
+          .package-venv/bin/python -c "import uniraster; from importlib.metadata import version; assert uniraster.__version__ == version('uniraster')"
+          .package-venv/bin/uniraster info > /dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-pure-dists
+          path: |
+            dist/*.tar.gz
+            dist/*.whl
+          if-no-files-found: error
+
+  build-cuda-wheel:
+    name: Build precompiled CUDA wheel
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: false
+      - name: Build precompiled CUDA wheel in manylinux_2_28
+        run: >-
+          docker run --rm -v "$PWD:/io" -w /io
+          -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)"
+          quay.io/pypa/manylinux_2_28_x86_64 bash .github/scripts/build_cuda_wheel.sh
+      - name: Check wheel metadata
+        run: uvx --from twine twine check dist/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-cuda-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build-macos-wheel:
+    name: Build precompiled Metal wheel
+    timeout-minutes: 20
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: false
+      - name: Build precompiled universal2 Metal wheel
+        run: bash .github/scripts/build_macos_wheel.sh
+      - name: Check wheel metadata
+        run: uvx --from twine twine check dist/*
+      - name: Smoke test precompiled Metal wheel on macOS
+        run: |
+          uv venv .metal-venv
+          uv pip install --python .metal-venv/bin/python pytest dist/*.whl
+          .metal-venv/bin/python -m pytest tests/test_metal.py -v
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-macos-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: [build-dists, build-cuda-wheel, build-macos-wheel]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: pypi
       url: https://pypi.org/p/uniraster
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          submodules: recursive
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-      - run: uv build
-      - run: uvx twine check dist/*
-      - run: uv publish --trusted-publishing always
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Verify complete release artifact set
+        shell: bash
+        run: |
+          ls -lh dist/
+          test "$(ls -1 dist/*.tar.gz | wc -l)" -eq 1
+          test "$(ls -1 dist/*.whl | wc -l)" -eq 3
+      - name: Check all distribution metadata
+        run: uvx --from twine twine check dist/*
+      - name: Publish source distribution and wheels to PyPI with trusted publishing
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          packages-dir: dist
+          skip-existing: true
+
+  github-release:
+    name: Create GitHub Release
+    needs: publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          args=(--title "uniraster $version")
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$version" \
+              '$0 ~ "^## \\[?" ver "\\]?( |$)" {flag=1; next} /^## / && flag {exit} flag' \
+              CHANGELOG.md > release-notes.md
+            if [ -s release-notes.md ]; then
+              args+=(--notes-file release-notes.md)
+            else
+              args+=(--generate-notes)
+            fi
+          else
+            args+=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.whl "${args[@]}"

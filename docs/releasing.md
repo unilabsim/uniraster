@@ -21,15 +21,15 @@ uv build
 uv run --frozen twine check dist/*
 ```
 
-Confirm that the wheel contains `uniraster/_csrc/splitspace_kernels.cu`, `splitspace_kernels.h`, the Metal sources, and `uniraster/_version.py`. The default wheel remains a source-distribution-style pure Python wheel with native sources; no CUDA or Metal binary is compiled unless explicitly requested.
+The release publishes four artifacts: the sdist, a pure-Python `py3-none-any` fallback wheel with bundled native sources, a precompiled Linux x86_64 CUDA wheel (`py3-none-manylinux_2_28_x86_64` with SASS for `sm_80`–`sm_120` plus PTX, built in `.github/scripts/build_cuda_wheel.sh`), and a precompiled macOS universal2 Metal wheel (built and GPU-tested in `.github/scripts/build_macos_wheel.sh`). Verify that the pure wheel contains `uniraster/_csrc/splitspace_kernels.cu`, `splitspace_kernels.h`, the Metal sources, and `uniraster/_version.py`, and that the platform wheels include `uniraster/_bin/libuniraster_cuda.so` or `libuniraster_metal.dylib` respectively.
 
 ## Publish
 
 1. Update `project.version` in `pyproject.toml` and the development fallback in `src/uniraster/_version.py`.
 2. Run `uv lock` and commit the resulting `uv.lock` together with the version change.
 3. Run the local preflight from a clean checkout.
-4. Create and push a `vX.Y.Z` tag, then publish the matching GitHub Release.
-5. The release workflow builds fresh artifacts, checks their metadata, and publishes them through PyPI Trusted Publishing.
+4. Wait for the CI workflow to pass on the commit to be released.
+5. Create and push a `vX.Y.Z` tag matching `project.version`. The release workflow verifies the tag and CI status, builds and smoke-tests the sdist, pure-Python fallback wheel, precompiled Linux CUDA wheel, and precompiled macOS Metal wheel, publishes all four through PyPI Trusted Publishing (`pypi` environment), and creates the GitHub Release. Pushing the tag again will not overwrite an existing PyPI version (`skip-existing: true`).
 6. Verify `uvx --from uniraster uniraster info` in a clean environment after the upload completes.
 
 For an emergency manual upload from a trusted machine, run `uv build` followed by `uv publish`. Prefer the release workflow so the uploaded artifacts are reproducible and audited.
