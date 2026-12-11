@@ -1,0 +1,62 @@
+# Byte-compiled / optimized / DLL / SO files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.dll
+*.dylib
+*.pyd
+*.o
+*.obj
+*.exp
+*.lib
+*.ilk
+*.pdb
+
+# Build & packaging artifacts
+build/
+dist/
+wheels/
+*.egg-info/
+.eggs/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Scene capsules, checkpoints, media & runtime caches
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+*.shm
+*.mp4
+*.avi
+*.mov
+.uniraster_cache/
+scripts/examples/**/*.png
+scripts/benchmarks/results/
+
+# Optional prebuilt kernels; native sources are tracked in src/uniraster/_csrc/
+src/uniraster/_bin/
+
+# Local environments and generated benchmark/video outputs
+.venv/
+outputs/
+
+# Testing & tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

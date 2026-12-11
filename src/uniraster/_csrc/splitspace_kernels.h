@@ -1,0 +1,130 @@
+// Copyright 2026 The SpatialRT Team. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Pure-CUDA SplitSpace Operator Header (sm_80 / sm_86 / sm_89 / sm_90+)
+// Zero graphics-API, zero Vulkan/OpenGL context, and zero hardware RT-Core dependency.
+
+#pragma once
+
+#include <stdint.h>
+
+#if defined(_WIN32)
+  #if defined(UNIRASTER_EXPORTS)
+    #define UNIRASTER_API extern "C" __declspec(dllexport)
+  #else
+    #define UNIRASTER_API extern "C"
+  #endif
+#else
+  #define UNIRASTER_API extern "C" __attribute__((visibility("default")))
+#endif
+
+#define UNIRASTER_TILE_SZ 16
+#define UNIRASTER_MAX_TILE_TRIS 4096
+
+struct __align__(16) UniRasterCam {
+    float eye[3];
+    float pad0;
+    float fwd[3];
+    float pad1;
+    float right[3];
+    float pad2;
+    float up[3];
+    float focal;
+    int bg_idx;
+    int world_idx;
+    int pad3[2];
+};
+
+struct __align__(16) UniRasterProjVert {
+    float sx;
+    float sy;
+    float inv_z;
+    float z_cm;
+    float r;
+    float g;
+    float b;
+    float pad;
+};
+
+UNIRASTER_API int uniraster_cuda_create_rgb_texture(
+    const void* rgba,
+    int width,
+    int rows,
+    int pitch_bytes,
+    unsigned long long* out_texture
+);
+
+UNIRASTER_API int uniraster_cuda_destroy_rgb_texture(unsigned long long texture);
+
+// Returns packed semantic kernel version (0x000100 == v0.1.0).
+UNIRASTER_API int uniraster_cuda_kernel_version();
+
+// Mode A: Live G-Buffer SplitSpace Compositor
+// Composites N_cams views of dynamic articulated links (from N_worlds = N_cams / cams_per_world)
+// against pre-rendered background RGB + metric planar depth buffers in GPU HBM.
+UNIRASTER_API int uniraster_cuda_render_gbuffer_batch(
+    const float* v_pos,
+    const float* v_nrm,
+    const float* v_col,
+    const int* v_link,
+    const int* tris,
+    const uint8_t* bg_rgb,
+    const float* bg_depth_cm,
+    const float* poses,
+    const float* cam_deg,
+    const int* bg_indices,
+    UniRasterCam* cam_scratch,
+    UniRasterProjVert* pv_scratch,
+    int* tile_counts_scratch,
+    int* tile_lists_scratch,
+    void* out_frames,
+    int N_cams,
+    int V,
+    int T,
+    int L,
+    int W,
+    int H,
+    float fov_deg,
+    float exp_scale,
+    int mode,
+    int cams_per_world,
+    void* stream_ptr
+);
+
+// Mode B: Standalone 360-Degree Spherical Light-Field + Dynamic Articulated Mesh SplitSpace Operator
+// RGB uses an optional hardware-filtered RGBA8 texture; zero falls back to global-memory sampling.
+// Evaluates up to 5 fixed-point spherical depth-field intersections across top-3 visible scene
+// capsule probes, fused in on-chip shared memory with 1/z perspective-exact dynamic triangle Z-buffering
+// and N_worlds x K (cams_per_world) multi-agent 3D mutual occlusion.
+UNIRASTER_API int uniraster_cuda_render_lightfield_batch(
+    const float* v_pos,
+    const float* v_nrm,
+    const float* v_col,
+    const int* v_link,
+    const int* tris,
+    const float* probes_pos_cm,
+    const uint8_t* probes_rgb,
+    const float* probes_rad_cm,
+    unsigned long long rgb_texture,
+    const float* poses,
+    const float* cam_deg,
+    UniRasterCam* cam_scratch,
+    UniRasterProjVert* pv_scratch,
+    int* tile_counts_scratch,
+    int* tile_lists_scratch,
+    void* out_frames,
+    int P,
+    int S,
+    int N_cams,
+    int V,
+    int T,
+    int L,
+    int W,
+    int H,
+    float fov_deg,
+    float exp_scale,
+    int shadow_mode,
+    int mode,
+    int cams_per_world,
+    void* stream_ptr
+);

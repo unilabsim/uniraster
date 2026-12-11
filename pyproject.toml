@@ -1,0 +1,96 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uniraster"
+version = "0.1.0"
+description = "SplitSpace batch camera renderer plugin for UniSim, with CUDA and Metal backends"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [
+  { name = "The UniRaster Team" },
+]
+keywords = [
+  "embodied-ai",
+  "robotics",
+  "cuda",
+  "metal",
+  "macos",
+  "reinforcement-learning",
+  "simulation",
+  "mujoco",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "numpy>=1.24",
+  "torch>=2.1",
+  "unisim-core>=2.9.4",
+]
+
+[project.optional-dependencies]
+mujoco = ["mujoco>=3.1"]
+media = ["Pillow>=10.0", "opencv-python-headless>=4.8", "scipy>=1.10"]
+
+[project.urls]
+Homepage = "https://github.com/unilabsim/uniraster"
+Documentation = "https://github.com/unilabsim/uniraster#readme"
+Repository = "https://github.com/unilabsim/uniraster"
+Issues = "https://github.com/unilabsim/uniraster/issues"
+Upstream = "https://github.com/xkqin/SpatialRT"
+
+[project.scripts]
+uniraster = "uniraster.cli:main"
+
+[dependency-groups]
+dev = [
+  "build>=1.2",
+  "pytest>=8.0",
+  "ruff>=0.8",
+  "twine>=6.0",
+]
+
+[tool.uv]
+package = true
+default-groups = ["dev"]
+
+[tool.uv.sources]
+unisim-core = { path = "third_party/unisim", editable = true }
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+uniraster = ["_csrc/*", "_bin/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
