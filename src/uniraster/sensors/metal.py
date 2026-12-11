@@ -208,14 +208,9 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         self._offset_pos = torch.tensor(cfg.offset_pos, dtype=torch.float32).view(1, 3)
         oq = torch.tensor(cfg.offset_quat_wxyz, dtype=torch.float32)
         self._offset_quat = F.normalize(oq, dim=0).view(1, 4)
-        if cfg.convention.lower() == "opengl":
-            self._basis_fwd = torch.tensor([[0.0, 0.0, -1.0]])
-            self._basis_rgt = torch.tensor([[1.0, 0.0, 0.0]])
-            self._basis_up = torch.tensor([[0.0, 1.0, 0.0]])
-        else:
-            self._basis_fwd = torch.tensor([[1.0, 0.0, 0.0]])
-            self._basis_rgt = torch.tensor([[0.0, -1.0, 0.0]])
-            self._basis_up = torch.tensor([[0.0, 0.0, 1.0]])
+        self._basis_fwd = torch.tensor([[0.0, 0.0, -1.0]])
+        self._basis_rgt = torch.tensor([[1.0, 0.0, 0.0]])
+        self._basis_up = torch.tensor([[0.0, 1.0, 0.0]])
 
         self._dummy_lh_poses = torch.zeros((self.num_worlds, self.num_links, 7), dtype=torch.float32)
         self._dummy_lh_poses[:, :, 2] = -999999.0
@@ -225,7 +220,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         self.data = CameraDataCompat(
             output={},
             pos_w=torch.zeros((self.num_envs, 3), dtype=torch.float32),
-            quat_w_ros=torch.zeros((self.num_envs, 4), dtype=torch.float32),
+            quat_w=torch.zeros((self.num_envs, 4), dtype=torch.float32),
         )
 
     @property

@@ -160,14 +160,9 @@ class SplitSpaceSensor:
             oq = torch.tensor(cfg.offset_quat_wxyz, dtype=torch.float32, device=self.dev)
             self._offset_quat = (oq / torch.linalg.norm(oq).clamp_min(1e-8)).view(1, 4)
 
-            if cfg.convention.lower() == "opengl":
-                self._basis_fwd = torch.tensor([[0.0, 0.0, -1.0]], dtype=torch.float32, device=self.dev)
-                self._basis_rgt = torch.tensor([[1.0, 0.0, 0.0]], dtype=torch.float32, device=self.dev)
-                self._basis_up = torch.tensor([[0.0, 1.0, 0.0]], dtype=torch.float32, device=self.dev)
-            else:
-                self._basis_fwd = torch.tensor([[1.0, 0.0, 0.0]], dtype=torch.float32, device=self.dev)
-                self._basis_rgt = torch.tensor([[0.0, -1.0, 0.0]], dtype=torch.float32, device=self.dev)
-                self._basis_up = torch.tensor([[0.0, 0.0, 1.0]], dtype=torch.float32, device=self.dev)
+            self._basis_fwd = torch.tensor([[0.0, 0.0, -1.0]], dtype=torch.float32, device=self.dev)
+            self._basis_rgt = torch.tensor([[1.0, 0.0, 0.0]], dtype=torch.float32, device=self.dev)
+            self._basis_up = torch.tensor([[0.0, 1.0, 0.0]], dtype=torch.float32, device=self.dev)
 
             tiles_x = (self.W + TILE_SZ - 1) // TILE_SZ
             tiles_y = (self.H + TILE_SZ - 1) // TILE_SZ
@@ -226,7 +221,7 @@ class SplitSpaceSensor:
             self.data = CameraDataCompat(
                 output={},
                 pos_w=torch.zeros((self.num_envs, 3), dtype=torch.float32, device=self.dev),
-                quat_w_ros=torch.zeros((self.num_envs, 4), dtype=torch.float32, device=self.dev),
+                quat_w=torch.zeros((self.num_envs, 4), dtype=torch.float32, device=self.dev),
             )
 
     @property
@@ -260,7 +255,7 @@ class SplitSpaceSensor:
         cam_q = F.normalize(quat_mul_wxyz(q_base, self._offset_quat.expand_as(q_base)), dim=-1)
 
         self.data.pos_w = cam_pos_m + (env_origins if env_origins is not None else 0.0)
-        self.data.quat_w_ros = cam_q
+        self.data.quat_w = cam_q
 
         n = cam_pos_m.shape[0]
         f_rh = quat_rotate_wxyz(cam_q, self._basis_fwd.expand(n, 3))

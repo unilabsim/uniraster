@@ -11,14 +11,14 @@ GitHub 仓库、PyPI 分发名、Python 包名、CLI 和 UniSim 插件 ID 统一
 
 ## 功能
 
-- 实现完整的 UniSim 生命周期：场景物化、相机与位姿绑定、host/tensor 渲染、
+- 实现完整的 device-only UniSim 生命周期：场景物化、相机与位姿绑定、tensor 渲染、
   冷路径 rebuild，以及可重复调用的 close。
-- 输出固定形状 `(num_envs, num_cameras, height, width, 4)` 的 RGB-D。Tensor 结果
-  是持久的 CUDA FP16 view；Host 结果是独立的 float32 数组。
+- 输出固定形状 `(num_envs, num_cameras, height, width, 4)` 的 RGB-D，结果是持久的
+  CUDA FP16 view，不提供 host-readback 路径。
 - 把静态几何烘焙成共享的 Scene Capsule，再通过 CUDA SplitSpace 算子合成动态
   body mesh。
 - 支持平面、球、盒、圆柱、胶囊、椭球和三角 mesh，也支持一个 body 持有多个 geom。
-- 支持固定相机和 body 挂载相机，以及 OpenGL、ROS 两种坐标约定。
+- 支持固定相机和 body 挂载相机，只使用 OpenGL 坐标约定。
 - 直接引用调用方持有的 `pos_w`、`quat_w` tensor，使用预分配位姿 scratch，在调用方
   当前 stream 上启动，并复用行选择输出 buffer。
 - 保留来自 SpatialRT 的独立 CUDA/Metal sensor、capsule baker、ESDF 工具、示例和
@@ -76,7 +76,8 @@ rgbd = result.rgbd  # [64, 1, 128, 128, 4]，CUDA 上的 FP16
 
 RGB 通道位于 `[0, 1]`，最后一个通道是以米为单位的 z-depth。`result.rgbd` 由渲染器
 持有，下一次相同行数的调用会复用它；需要跨调用保留图像时，消费方应自行复制。
-`update_pose()` 和 `render()` 提供 NumPy host 路径。
+明确不支持 NumPy 位姿更新和 host 图像读回；位姿、环境原点、行选择和输出在渲染热
+路径中始终留在 GPU。
 
 工厂形式要求所用 UniSim 版本的 `BATCH_RENDERER_SPECS` 已将 `uniraster` 标记为
 available。本包始终提供直接入口：
@@ -98,7 +99,7 @@ UniRaster 遵循 UniSim 的单一 canonical 场景契约，不支持的能力会
 - UniSim 适配层目前只支持 CUDA，不声明 CUDA Graph capture。
 - 静态背景采用光场近似，动态几何通过光栅化和深度测试合成到背景上。
 - Tensor `env_ids` 行选择会先渲染完整批次再选取结果，小批次选择不会减少 kernel
-  工作量。
+  工作量。重复或越界 ID 在 GPU 上校验，并在 `close()` 冷路径边界报告。
 
 ## 开发与验证
 
@@ -110,8 +111,9 @@ uv build
 uv run --frozen twine check dist/*
 ```
 
-测试覆盖场景转换、基元三角化、插件工厂分发、多相机 OpenGL/ROS 渲染、持久 tensor
-输出，以及官方 `unisim.assert_batch_renderer_conformance` 生命周期检查。没有 CUDA
+测试覆盖场景转换、基元三角化、插件工厂分发、固定与挂载 OpenGL 相机、持久 tensor
+输出、主机转换与同步审计，以及官方 `unisim.assert_batch_renderer_conformance`
+device-only 生命周期检查。没有 CUDA
 设备的机器会跳过 CUDA 测试。
 
 发布流程和 PyPI Trusted Publishing 配置见 [docs/releasing.md](docs/releasing.md)。

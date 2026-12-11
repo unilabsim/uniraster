@@ -25,11 +25,13 @@ Source: [`src/uniraster/_csrc/splitspace_kernels.cu`](../src/uniraster/_csrc/spl
 `uniraster.create_batch_renderer()` exposes the standalone sensor through UniSim's
 backend-neutral `BatchRenderer` contract. `materialize()` binds one canonical
 `RenderSceneDescription`; `bind_cameras()` converts static geoms to a Scene Capsule
-and dynamic geoms to one shared mesh per body. Fixed and body-mounted cameras are
-resolved on the cold path. Tensor pose updates retain caller-owned `pos_w` and
-`quat_w` views, while rendering converts coordinates into preallocated scratch on
-the caller's current stream. The full tensor output and each requested row-count
-selection are persistent renderer-owned buffers.
+and dynamic geoms to one shared mesh per body. Fixed and body-mounted cameras use
+only OpenGL axes and are resolved on the cold path, where their offsets and clipping
+planes are uploaded once into device-resident buffers. Tensor pose updates retain
+caller-owned `pos_w` and `quat_w` views, while rendering converts coordinates into
+preallocated scratch on the caller's current stream. The full tensor output and each
+requested row-count selection are persistent renderer-owned buffers. No NumPy pose,
+host image, or host-device conversion path is provided.
 
 The UniSim adapter currently supports CUDA, a shared vertical FOV across each bound
 camera set, and no transparency or camera filters. Unsupported features fail closed

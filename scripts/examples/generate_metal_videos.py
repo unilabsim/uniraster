@@ -58,14 +58,13 @@ def quat_euler(pitch: float = 0.0, yaw: float = 0.0) -> np.ndarray:
 
 
 def camera_pose(eye: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, ...]]:
-    """Returns ROS camera quaternion and its forward/right/up basis."""
+    """Returns an OpenGL camera quaternion and its forward/right/up basis."""
     eye = np.asarray(eye, dtype=np.float32)
     fwd = normalize(np.asarray(target, dtype=np.float32) - eye)
     right = normalize(np.cross(fwd, np.array([0, 0, 1], dtype=np.float32)))
     up = normalize(np.cross(right, fwd))
-    # ROS local axes are +X forward, +Y left, +Z up. The display right vector
-    # is -local Y, so the rotation matrix must use [fwd, -right, up].
-    rot = np.stack([fwd, -right, up], axis=1).astype(np.float64)
+    # OpenGL local axes are +X right, +Y up, and -Z forward.
+    rot = np.stack([right, up, -fwd], axis=1).astype(np.float64)
     trace = float(np.trace(rot))
     if trace > 0:
         s = math.sqrt(trace + 1.0) * 2

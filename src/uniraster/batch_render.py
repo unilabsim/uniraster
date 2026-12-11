@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from unisim.errors import BackendError
+from unisim.errors import BackendError, UnsupportedCapabilityError
 from unisim.perception.batch_render import (
     BatchRenderer,
     CameraAxes,
@@ -25,10 +25,6 @@ from unisim.perception.descriptors import PoseTensorView
 from unisim.utils.math import np_quat_mul
 
 from ._scene import convert_scene
-
-_ROS_TO_OPENGL = np.array([0.5, 0.5, -0.5, -0.5], dtype=np.float64)
-_POSE_RTOL = 1e-5
-_POSE_ATOL = 1e-6
 
 
 @dataclass(frozen=True)
@@ -44,8 +40,8 @@ class SplitSpaceBatchRenderer(BatchRenderer):
 
     renderer_type = "uniraster"
     _render_capabilities = RendererCapabilities(
-        supports_host_readback=True,
-        supports_pose_sync=True,
+        supports_host_readback=False,
+        supports_pose_sync=False,
         supports_dynamic_bodies=True,
         supports_primitives=True,
         supports_meshes=True,
@@ -59,7 +55,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         torch_devices=("cuda",),
         stream_event_ownership="caller",
         supports_cuda_graph=False,
-        camera_axes=(CameraAxes.OPENGL, CameraAxes.ROS),
+        camera_axes=(CameraAxes.OPENGL,),
         camera_chunking="adaptive",
     )
 
@@ -103,10 +99,13 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._pose_quat: Any = None
         self._packed_poses: Any = None
         self._zero_origins: Any = None
+        self._invalid_env_ids: Any = None
         self._tensor_layout: tuple[str, ...] | None = None
         self._tensor_pos: Any = None
         self._tensor_quat: Any = None
         self._far: Any = None
+        self._camera_offset_pos: Any = None
+        self._camera_offset_quat: Any = None
         self._tensor_results: dict[int, RenderTensorResult] = {}
         self._tensor_selection_results: dict[int, RenderTensorResult] = {}
         self._closed = False
@@ -157,37 +156,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._tensor_pos = pose.pos_w
         self._tensor_quat = pose.quat_w
 
-    def update_pose(
-        self,
-        body_pos: np.ndarray,
-        body_quat: np.ndarray,
-        env_ids: Sequence[int] | np.ndarray | None = None,
-    ) -> None:
-        import torch
-
-        scene = self._require_materialized()
-        rows = self._resolve_selected_rows(env_ids)
-        pos = np.asarray(body_pos, dtype=np.float64)
-        quat = np.asarray(body_quat, dtype=np.float64)
-        if pos.shape != (rows.size, scene.num_bodies, 3):
-            raise ValueError(f"body_pos must have shape {(rows.size, scene.num_bodies, 3)}")
-        if quat.shape != (rows.size, scene.num_bodies, 4):
-            raise ValueError(f"body_quat must have shape {(rows.size, scene.num_bodies, 4)}")
-        if not np.isfinite(pos).all() or not np.isfinite(quat).all():
-            raise ValueError("body poses must be finite")
-        if not np.allclose(np.linalg.norm(quat, axis=-1), 1.0, rtol=_POSE_RTOL, atol=_POSE_ATOL):
-            raise ValueError("body_quat requires unit wxyz quaternions")
-        device = self._pose_pos.device
-        row_tensor = torch.as_tensor(rows, dtype=torch.int64, device=device)
-        self._pose_pos.index_copy_(
-            0, row_tensor, torch.as_tensor(pos, dtype=torch.float32, device=device)
-        )
-        self._pose_quat.index_copy_(
-            0, row_tensor, torch.as_tensor(quat, dtype=torch.float32, device=device)
-        )
-        self._tensor_pos = None
-        self._tensor_quat = None
-
     def bind_cameras(self, cameras: Sequence[CameraSpec]) -> None:
         scene = self._require_materialized()
         specs = self._check_camera_binding(cameras)
@@ -207,8 +175,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
 
                 offset_pos = spec.mount_site.pos + rotate_vector(spec.mount_site.quat, offset_pos)
                 offset_quat = np_quat_mul(spec.mount_site.quat, offset_quat)
-            if spec.axes == CameraAxes.ROS:
-                offset_quat = np_quat_mul(offset_quat, _ROS_TO_OPENGL)
             bound.append(_BoundCamera(spec, body_id, offset_pos, offset_quat))
         self._build_sensor(scene, tuple(bound))
         self._cameras = tuple(bound)
@@ -218,14 +184,9 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         env_ids: Sequence[int] | np.ndarray | None = None,
         env_origins: np.ndarray | None = None,
     ) -> RenderResult:
-        import torch
-
-        self._require_ready()
-        rows = self._resolve_selected_rows(env_ids)
-        origins = self._validate_host_origins(env_origins)
-        origins_tensor = torch.as_tensor(origins, dtype=torch.float32, device=self._sensor.dev)
-        rgbd = self._render_all(origins_tensor).detach().cpu().numpy().astype(np.float32)
-        return RenderResult(rgbd=np.array(rgbd[rows], dtype=np.float32, copy=True))
+        raise UnsupportedCapabilityError(
+            "uniraster is device-only; use update_pose_tensor() and render_tensor()"
+        )
 
     def render_tensor(
         self,
@@ -253,6 +214,13 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 self._tensor_results[self._num_envs] = result
             return result
         rows = int(env_ids.shape[0])
+        safe_env_ids = env_ids
+        if rows:
+            sorted_ids = torch.sort(env_ids).values
+            invalid = torch.any((env_ids < 0) | (env_ids >= self._num_envs))
+            invalid = invalid | torch.any(sorted_ids[1:] == sorted_ids[:-1])
+            self._invalid_env_ids.logical_or_(invalid)
+            safe_env_ids = env_ids.clamp(0, self._num_envs - 1)
         result = self._tensor_selection_results.get(rows)
         if result is None:
             result = RenderTensorResult(
@@ -263,7 +231,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 )
             )
             self._tensor_selection_results[rows] = result
-        torch.index_select(full, 0, env_ids, out=result.rgbd)
+        torch.index_select(full, 0, safe_env_ids, out=result.rgbd)
         return result
 
     def rebuild(self, scene: RenderSceneDescription) -> None:
@@ -273,6 +241,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
     def close(self) -> None:
         if self._closed:
             return
+        invalid_env_ids = self._invalid_env_ids is not None and bool(self._invalid_env_ids.item())
         self._closed = True
         self._drop_sensor()
         self._scene = None
@@ -281,11 +250,14 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._pose_quat = None
         self._packed_poses = None
         self._zero_origins = None
+        self._invalid_env_ids = None
         self._tensor_layout = None
         self._tensor_pos = None
         self._tensor_quat = None
         self._tensor_results.clear()
         self._tensor_selection_results.clear()
+        if invalid_env_ids:
+            raise ValueError("prior render_tensor detected duplicate or out-of-range environment IDs")
 
     def _install(self, scene: RenderSceneDescription) -> None:
         import torch
@@ -312,6 +284,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._zero_origins = torch.zeros(
             (self._num_envs, 3), dtype=torch.float32, device=self._device
         )
+        self._invalid_env_ids = torch.zeros((), dtype=torch.bool, device=self._device)
 
     def _build_sensor(
         self, scene: RenderSceneDescription, cameras: tuple[_BoundCamera, ...]
@@ -373,6 +346,18 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._far = torch.as_tensor(
             [camera.spec.far for camera in cameras], dtype=torch.float16, device=self._sensor.dev
         ).view(1, self._num_cameras, 1, 1, 1)
+        self._camera_offset_pos = torch.as_tensor(
+            np.stack([camera.offset_pos for camera in cameras]),
+            dtype=torch.float32,
+            device=self._sensor.dev,
+        )
+        self._camera_offset_quat = torch.as_tensor(
+            np.stack([camera.offset_quat for camera in cameras]),
+            dtype=torch.float32,
+            device=self._sensor.dev,
+        )
+        self._tensor_results.clear()
+        self._tensor_selection_results.clear()
 
     def _render_all(self, env_origins: Any) -> Any:
         import torch
@@ -382,7 +367,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         quat = self._tensor_quat if self._tensor_quat is not None else self._pose_quat
         origins = self._zero_origins if env_origins is None else env_origins
         origins_per_camera = origins.repeat_interleave(self._num_cameras, dim=0)
-        camera_pos, camera_quat = self._camera_poses(cameras, pos, quat, origins)
+        camera_pos, camera_quat = self._camera_poses(cameras, pos, quat)
         cam_deg = self._sensor.convert_rh_cam_to_cuda_deg(
             camera_pos, camera_quat, origins_per_camera
         )
@@ -412,7 +397,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         cameras: tuple[_BoundCamera, ...],
         body_pos: Any,
         body_quat: Any,
-        origins: Any,
     ) -> tuple[Any, Any]:
         import torch
 
@@ -420,25 +404,19 @@ class SplitSpaceBatchRenderer(BatchRenderer):
 
         positions = []
         quaternions = []
-        for camera in cameras:
+        for camera_index, camera in enumerate(cameras):
+            offset_pos = self._camera_offset_pos[camera_index]
+            offset_quat = self._camera_offset_quat[camera_index]
             if camera.body_id < 0:
-                position = torch.tensor(
-                    camera.offset_pos, dtype=torch.float32, device=self._sensor.dev
-                ).expand(self._num_envs, 3)
-                quaternion = torch.tensor(
-                    camera.offset_quat, dtype=torch.float32, device=self._sensor.dev
-                ).expand(self._num_envs, 4)
+                position = offset_pos.expand(self._num_envs, 3)
+                quaternion = offset_quat.expand(self._num_envs, 4)
             else:
                 mount_pos = body_pos[:, camera.body_id]
                 mount_quat = body_quat[:, camera.body_id]
-                offset = torch.tensor(
-                    camera.offset_pos, dtype=torch.float32, device=self._sensor.dev
+                position = mount_pos + quat_rotate_wxyz(
+                    mount_quat, offset_pos.expand(self._num_envs, 3)
                 )
-                position = mount_pos + quat_rotate_wxyz(mount_quat, offset)
-                quaternion = quat_mul_wxyz(
-                    mount_quat,
-                    torch.tensor(camera.offset_quat, dtype=torch.float32, device=self._sensor.dev),
-                )
+                quaternion = quat_mul_wxyz(mount_quat, offset_quat)
             positions.append(position)
             quaternions.append(quaternion)
         return torch.stack(positions, dim=1).reshape(-1, 3), torch.stack(quaternions, dim=1).reshape(-1, 4)
@@ -467,16 +445,6 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 raise ValueError(f"tensor {name} has overlapping strides {strides}")
             previous_start, previous_stop = start, stop
 
-    def _validate_host_origins(self, origins: np.ndarray | None) -> np.ndarray:
-        if origins is None:
-            return np.zeros((self._num_envs, 3), dtype=np.float32)
-        origins = np.asarray(origins, dtype=np.float64)
-        if origins.shape != (self._num_envs, 3):
-            raise ValueError(f"env_origins must have shape {(self._num_envs, 3)}")
-        if not np.isfinite(origins).all():
-            raise ValueError("env_origins must be finite")
-        return origins.astype(np.float32)
-
     def _validate_tensor_origins(self, origins: Any, torch: Any) -> Any:
         if origins is None:
             return None
@@ -497,6 +465,8 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 owner.close()
         self._sensor = None
         self._far = None
+        self._camera_offset_pos = None
+        self._camera_offset_quat = None
 
     def _require_open(self) -> None:
         if self._closed:
