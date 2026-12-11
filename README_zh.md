@@ -26,6 +26,8 @@ GitHub 仓库、PyPI 分发名、Python 包名、CLI 和 UniSim 插件 ID 统一
 
 ## 安装
 
+要求 Python `>=3.11`。
+
 ```bash
 uv pip install uniraster
 ```

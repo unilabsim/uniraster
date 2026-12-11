@@ -11,7 +11,7 @@ UniRaster is a pure-CUDA embodied visual and physical interaction engine. Unlike
 | **Datacenter GPUs (Non-RTX)** | NVIDIA **A100**, **A800** (`sm_80`), **H100**, **H800**, **H20** (`sm_90`), **L40S** (`sm_89`) | Primary target; zero RT-Core dependency |
 | **Workstation GPUs (RTX)** | NVIDIA **RTX 3090 / A6000** (`sm_86`), **RTX 4090 / 6000 Ada** (`sm_89`), **RTX 5090** (`sm_120`) | Full compatibility on Linux & Windows |
 | **Operating System** | Linux (`x86_64` / `aarch64`), Windows 10/11 (`x64`), macOS for Metal |  |
-| **Python** | `3.10` and newer | Matches modern PyTorch |
+| **Python** | `3.11` and newer | Matches modern PyTorch and UniLab |
 | **CUDA Toolkit** | CUDA `11.8` or `12.1` – `12.8` (`nvcc` in `PATH` or `$CUDA_HOME`) | Required once per GPU architecture for kernel compilation |
 | **PyTorch** | `torch >= 2.1` (CUDA build matching your driver) | Zero-copy tensor pointers passed directly to `SplitSpace` |
 

@@ -28,6 +28,8 @@ identity are all named `uniraster`.
 
 ## Installation
 
+Requires Python `>=3.11`.
+
 ```bash
 uv pip install uniraster
 ```
