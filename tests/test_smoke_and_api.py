@@ -17,7 +17,7 @@ from uniraster.world.mutator import WorldMutator
 
 class TestUniRasterCoreCPU(unittest.TestCase):
     def test_version_and_lazy_exports(self) -> None:
-        self.assertEqual(uniraster.__version__, "0.1.0")
+        self.assertEqual(uniraster.__version__, "0.1.1")
         self.assertIn("SplitSpaceSensor", uniraster.__all__)
 
     def test_scene_capsule_roundtrip_and_summary(self) -> None:

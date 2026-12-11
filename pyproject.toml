@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uniraster"
-version = "0.1.0"
+version = "0.1.1"
 description = "SplitSpace batch camera renderer plugin for UniSim, with CUDA and Metal backends"
 readme = "README.md"
 license = "Apache-2.0"
@@ -38,7 +38,7 @@ classifiers = [
 dependencies = [
   "numpy>=1.24",
   "torch>=2.1",
-  "unisim-core>=2.9.4",
+  "unisim-core>=2.10.0",
 ]
 
 [project.optional-dependencies]

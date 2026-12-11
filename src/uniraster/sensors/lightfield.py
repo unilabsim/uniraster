@@ -19,6 +19,11 @@ from .constants import CUDA_MAX_GRID_Y, MAX_TILE_TRIS, TILE_SZ
 from .geometry import DynamicMeshRegistry
 from .transforms import quat_mul_wxyz, quat_rotate_wxyz
 
+# An optical axis within this cosine of vertical is treated as exactly vertical.
+# Below it the generic yaw and roll are read from vectors shorter than 1e-4 and
+# drift with float32 noise; above it the vertical form would ignore a real tilt.
+_VERTICAL_AXIS_TOLERANCE = 1e-4
+
 
 class _CudaRgbTexture:
     def __init__(self, lib: ctypes.CDLL, handle: int, rgba: torch.Tensor) -> None:
@@ -254,6 +259,13 @@ class SplitSpaceSensor:
         base_quat_wxyz: torch.Tensor,
         env_origins: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        """Return ``[N, 6]`` kernel cameras in centimetres and degrees.
+
+        Each row is the camera position in the y-flipped kernel frame followed by
+        pitch, yaw, and roll. The angles rebuild the OpenGL frame of
+        ``base_quat_wxyz`` composed with the configured offset, including a
+        vertical optical axis, so the image keeps that frame's up and right.
+        """
         pos_loc = base_pos_w - env_origins if env_origins is not None else base_pos_w
         q_base = F.normalize(base_quat_wxyz, dim=-1)
         cam_pos_m = pos_loc + quat_rotate_wxyz(q_base, self._offset_pos.expand_as(pos_loc))
@@ -267,14 +279,28 @@ class SplitSpaceSensor:
         r_rh = quat_rotate_wxyz(cam_q, self._basis_rgt.expand(n, 3))
         u_rh = quat_rotate_wxyz(cam_q, self._basis_up.expand(n, 3))
 
+        # The kernel rebuilds this OpenGL frame from (pitch, yaw, roll) degrees:
+        # pitch is the elevation of forward, yaw the azimuth of forward, and
+        # roll is read from the z components of right and up.
         fx, fy, fz = f_rh[:, 0], -f_rh[:, 1], f_rh[:, 2]
-        rz = r_rh[:, 2]
+        rx, ry, rz = r_rh[:, 0], -r_rh[:, 1], r_rh[:, 2]
         uz = u_rh[:, 2]
 
         rad2deg = 180.0 / 3.141592653589793
-        pitch_deg = torch.asin(fz.clamp(-1.0, 1.0)) * rad2deg
-        yaw_deg = torch.atan2(fy, fx) * rad2deg
-        roll_deg = torch.atan2(-rz, uz) * rad2deg
+        pitch = torch.asin(fz.clamp(-1.0, 1.0))
+        yaw = torch.atan2(fy, fx)
+        roll = torch.atan2(-rz, uz)
+        # A vertical optical axis is the pole of that decomposition: forward has
+        # no azimuth and right and up are horizontal, so yaw and roll would both
+        # be read from vanishing vectors and the image would come out rotated by
+        # an arbitrary angle. The kernel basis then depends on yaw + roll when
+        # looking down and on roll - yaw when looking up; either angle is the
+        # azimuth of right, which carries the roll the OpenGL frame asks for.
+        vertical = torch.cos(pitch).abs() < _VERTICAL_AXIS_TOLERANCE
+        pole_roll = torch.atan2(torch.where(fz < 0.0, -rx, rx), ry)
+        pitch_deg = pitch * rad2deg
+        yaw_deg = torch.where(vertical, torch.zeros_like(yaw), yaw) * rad2deg
+        roll_deg = torch.where(vertical, pole_roll, roll) * rad2deg
 
         return torch.stack(
             [
