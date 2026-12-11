@@ -15,8 +15,8 @@ UniRaster implements UniSim's `BatchRenderer` contract: from one canonical visua
 
 ## ✨ Highlights
 
-- 🚀 **Easy install** — `pip install uniraster` on Python `3.11+` with prebuilt wheels for Linux CUDA (`sm_80`–`sm_120`) and macOS Metal (`universal2`).
-- 🖥️ **Multi-platform support** — NVIDIA datacenter and RTX GPUs on Linux, Apple Silicon and Intel Macs on macOS, and automatic source compilation fallback on Windows and ARM Linux.
+- 🚀 **Easy install** — `pip install uniraster` on Python `3.11+` with prebuilt wheels for Linux CUDA (`sm_80`–`sm_120`) and macOS Metal.
+- 🖥️ **Multi-platform support** — NVIDIA datacenter and RTX GPUs on Linux, Apple Silicon Macs on macOS, and automatic source compilation fallback on other platforms.
 - ⚙️ **Zero graphics pipeline** — runs natively on datacenter GPUs (A100, H100, L40S) and RTX cards without graphics drivers or display servers.
 - 🌍 **One scene, every world** — a single read-only Scene Capsule is shared across all environments.
 - ⚡ **Device-only hot path** — persistent `(num_envs, num_cameras, H, W, 4)` FP16 RGB-D on the caller's stream, with no host readback.

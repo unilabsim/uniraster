@@ -31,7 +31,7 @@ Inside an existing virtual environment, `python -m pip install uniraster` remain
 uv pip install "uniraster[mujoco,media]"
 ```
 
-On Linux x86_64 (NVIDIA `sm_80`–`sm_120`, with PTX forward compatibility) and macOS (`universal2` for Apple Silicon and Intel), PyPI ships precompiled wheels that work out of the box without `nvcc` or Xcode Command Line Tools. On other platforms, or when `force_recompile=True`, UniRaster compiles an architecture-exact binary (`-O3 --use_fast_math -arch=sm_XX`) from the bundled sources on first GPU launch and caches it in `$UNIRASTER_CACHE_DIR`.
+On Linux x86_64 (NVIDIA `sm_80`–`sm_120`, with PTX forward compatibility) and macOS on Apple Silicon, PyPI ships precompiled wheels that work out of the box without `nvcc` or Xcode Command Line Tools. On other platforms, or when `force_recompile=True`, UniRaster compiles an architecture-exact binary (`-O3 --use_fast_math -arch=sm_XX`) from the bundled sources on first GPU launch and caches it in `$UNIRASTER_CACHE_DIR`.
 
 Verify your installation and the precompiled (or JIT-compiled) `SplitSpace` library for your active GPU:
 
