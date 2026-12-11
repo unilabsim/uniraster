@@ -1,71 +1,52 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logos/uniraster-logo-dark.svg">
-    <img alt="UniRaster" src="docs/assets/logos/uniraster-logo-light.svg" width="45%">
-  </picture>
-</p>
+# UniRaster
 
-<p align="center"><b>Out-of-the-box SplitSpace batch RGB-D rendering for UniSim — CUDA &amp; Metal, without a graphics pipeline</b></p>
+**SplitSpace batch camera renderer for [UniSim](https://github.com/unilabsim/unisim) — precompiled for NVIDIA CUDA and Apple Metal, with zero graphics pipeline.**
 
-<p align="center">
-  <a href="https://pypi.org/project/uniraster/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/uniraster?color=blue"></a>
-  <a href="https://github.com/unilabsim/uniraster/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/unilabsim/uniraster/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://pypi.org/project/uniraster/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/uniraster"></a>
-  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache_2.0-yellow.svg"></a>
-</p>
+[PyPI](https://pypi.org/project/uniraster/) · [Documentation](docs/README.md) · [Quickstart](docs/quickstart.md) · [Installation](docs/installation.md) · [简体中文](README_zh.md)
 
-<p align="center">
-  📦&nbsp;<a href="https://pypi.org/project/uniraster/">PyPI</a> &nbsp;·&nbsp;
-  📚&nbsp;<a href="docs/README.md">Documentation</a> &nbsp;·&nbsp;
-  🚀&nbsp;<a href="docs/quickstart.md">Quickstart</a> &nbsp;·&nbsp;
-  🛠️&nbsp;<a href="docs/installation.md">Installation</a> &nbsp;·&nbsp;
-  🏗️&nbsp;<a href="docs/architecture.md">Architecture</a> &nbsp;·&nbsp;
-  🌏&nbsp;<a href="README_zh.md">简体中文</a>
-</p>
+[![PyPI version](https://img.shields.io/pypi/v/uniraster?color=blue)](https://pypi.org/project/uniraster/)
+[![CI status](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml/badge.svg)](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml)
+[![Python versions](https://img.shields.io/pypi/pyversions/uniraster)](https://pypi.org/project/uniraster/)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-yellow.svg)](LICENSE)
 
-## 💡 Overview
+UniRaster implements UniSim's `BatchRenderer` contract: given one canonical visual scene and batched body poses, it produces `(num_envs, num_cameras, height, width, 4)` FP16 RGB-D tensors entirely on device. Static geometry is baked once into a shared Scene Capsule, and dynamic robots, objects, and agents are rasterized on top in pure CUDA or Metal compute kernels — no Vulkan, OpenGL, EGL, display server, or hardware RT cores.
 
-UniRaster turns one canonical visual scene and batched body poses into multi-environment, multi-camera RGB-D for [UniSim](https://github.com/unilabsim/unisim), on one GPU, without Vulkan, OpenGL, EGL, or hardware RT cores.
+## Why UniRaster
 
-Physics backends already step thousands of worlds on GPU; the cameras are what hold training back. UniRaster implements UniSim's `BatchRenderer` contract with SpatialRT's **SplitSpace** operator: the static world is baked once into a read-only Scene Capsule shared by every environment, and dynamic robots, objects, and other agents are composited on top in the same native CUDA or Metal kernels.
+| | Traditional RTX / graphics cameras | UniRaster |
+| :--- | :--- | :--- |
+| **Graphics stack** | Vulkan / OpenGL / EGL context + RT cores | None — pure CUDA C++ or Metal compute |
+| **Datacenter GPUs** | Requires RT-capable or virtualized graphics | Native on A100, A800, H100, H800, L40S |
+| **Scene sharing** | Per-environment scene copies | One read-only Scene Capsule shared by all envs |
+| **Setup on PyPI** | System graphics drivers & SDKs | Prebuilt Linux CUDA & macOS universal2 wheels |
+| **Simulator boundary** | Simulator-private scene/model objects | Detached UniSim `RenderSceneDescription` only |
 
-## ✨ Highlights
+## Supported platforms & prebuilt wheels
 
-- 🚀 **Out of the box on PyPI.** Precompiled wheels for Linux x86_64 (NVIDIA `sm_80`–`sm_120`, statically linked CUDA 12.8 runtime, no `nvcc` required) and macOS (`universal2` Metal backend) work immediately after `pip install`. Other platforms compile the bundled native sources on first GPU launch.
-- ⚙️ **Zero graphics pipeline.** Pure CUDA C++ (`sm_80+`) and native Metal compute — no graphics driver, display server, or RT cores needed on datacenter GPUs (A100, A800, H100, H800, L40S) or RTX cards.
-- 🌍 **One Scene Capsule, every world.** Static geometry is baked once and shared across all environments; dynamic links are rasterized with depth testing against that background in a single batch.
-- ⚡ **Device-only UniSim lifecycle.** Persistent `(num_envs, num_cameras, height, width, 4)` FP16 RGB-D views on the caller's current stream, preallocated pose scratch, and no host readback on the render hot path.
-- 🤖 **Primitives & multi-camera views.** Planes, spheres, boxes, cylinders, capsules, ellipsoids, and triangle meshes, with multiple geoms per body, fixed or body-mounted OpenGL cameras, and multi-agent mutual visibility.
-- 🧭 **Spatial tools included.** Scene Capsule bakers, exact-EDT 3D-ESDF clearance, and `WorldMutator` for deterministic scene edits and rollback.
+| Platform | Backend | PyPI wheel | What you need |
+| :--- | :--- | :--- | :--- |
+| Linux `x86_64` | CUDA (`sm_80`–`sm_120` + PTX) | `py3-none-manylinux_2_28_x86_64` | NVIDIA driver + CUDA PyTorch; **no `nvcc` needed** |
+| macOS (Apple Silicon & Intel) | Metal | `py3-none-macosx_11_0_universal2` | macOS 11.0+; shaders compile via Metal at runtime |
+| Other platforms (e.g. Windows, ARM Linux) | CUDA / Metal JIT | `py3-none-any` + sdist | Bundled native sources compile on first GPU launch |
 
-## 📦 Installation
+## Installation
 
-Requires Python `3.11+` and a CUDA-capable PyTorch installation for the CUDA backend:
+Requires Python `3.11+`:
 
 ```bash
 uv pip install uniraster
 ```
 
-Verify the installation and run a quick GPU benchmark (on macOS use `--device metal`):
+Verify the installation and run a quick GPU benchmark (on macOS pass `--device metal`):
 
 ```bash
 uniraster info
 uniraster smoke-test --num-envs 1024
 ```
 
-For development, clone with the pinned UniSim contract submodule:
+## Quick start
 
-```bash
-git clone --recurse-submodules https://github.com/unilabsim/uniraster.git
-cd uniraster
-uv sync --frozen
-```
-
-If the repository was cloned without submodules, run `git submodule update --init --recursive` before `uv sync`.
-
-## 🚀 Quick start
-
-A UniSim backend supplies the detached visual scene and camera descriptions. The renderer never needs a simulator-private model or data object.
+A UniSim backend supplies the visual scene and camera descriptions. Binding cameras builds the shared Scene Capsule once; the render loop stays on the GPU.
 
 ```python
 from unisim import PoseTensorView, create_batch_renderer
@@ -81,9 +62,9 @@ renderer = create_batch_renderer(
 scene = backend.get_render_scene_description()
 cameras = backend.get_render_cameras(("front",), width=128, height=128)
 
-renderer.materialize(scene)                  # cold path
-renderer.bind_pose_layout(scene.body_names) # cold path
-renderer.bind_cameras(cameras)               # cold path: builds the capsule
+renderer.materialize(scene)                   # cold path
+renderer.bind_pose_layout(scene.body_names)  # cold path
+renderer.bind_cameras(cameras)                # cold path: bakes the Scene Capsule
 renderer.update_pose_tensor(
     PoseTensorView(scene.body_names, body_pos_w, body_quat_w)
 )
@@ -91,58 +72,66 @@ result = renderer.render_tensor(env_origins=env_origins)
 rgbd = result.rgbd  # [64, 1, 128, 128, 4], FP16 on CUDA
 ```
 
-The RGB channels are in `[0, 1]`; the last channel is z-depth in metres. The renderer owns `result.rgbd` and reuses it on the next call with the same row count. Copy it if the consumer must retain the image across calls. NumPy pose updates and host image readback are intentionally unsupported; poses, environment origins, row selection, and outputs stay on the GPU throughout the render hot path.
+- **Channels:** RGB in `[0, 1]`; channel 3 is metric z-depth in metres.
+- **Buffer ownership:** `result.rgbd` is reused on the next call with the same row count — copy it if you need to retain frames across calls.
+- **Hot path:** poses, environment origins, row selection, and outputs stay on GPU. NumPy pose updates and host readback are intentionally unsupported.
+- **Direct entry point:** if your UniSim version does not yet list `uniraster` in `BATCH_RENDERER_SPECS`, instantiate `uniraster.create_batch_renderer(...)` directly with the same arguments.
 
-The factory form requires a UniSim version whose `BATCH_RENDERER_SPECS` marks `uniraster` as available. The direct entry point is always available from this package:
+## Architecture at a glance
 
-```python
-import uniraster
+1. **Cold-path bake** — `bind_cameras` triangulates static scene geometry and bakes a read-only Scene Capsule (spherical RGB + metric radial depth probes).
+2. **Device pose sync** — `update_pose_tensor` aliases caller-owned `(pos_w, quat_w)` tensors without host copies.
+3. **Fused SplitSpace pass** — CUDA / Metal kernels composite dynamic articulated links against the capsule background with exact 1/z depth testing and optional 3D mutual occlusion across agents.
 
-renderer = uniraster.create_batch_renderer(
-    num_envs=64, num_cameras=1, width=128, height=128, device="cuda:0"
-)
-```
+## Scope & limitations
 
-## 🧩 Current boundaries
-
-UniRaster follows UniSim's single-canonical-scene contract and fails closed on unsupported features. In this release:
+UniRaster follows UniSim's single-canonical-scene contract and fails closed on unsupported features:
 
 - Per-environment scene variants, visual domain randomization, transparency, and camera self-occlusion filters are not supported.
-- Every camera bound at one time must use the same vertical FOV.
-- The UniSim adapter supports CUDA only; CUDA Graph capture is not declared.
-- Static backgrounds use light-field approximation. Dynamic geometry is rasterized with depth testing against that background.
-- Tensor `env_ids` selection renders the full batch before selecting rows; it does not reduce kernel work for small selections. Duplicate and out-of-range IDs are validated on the GPU and reported at the `close()` cold boundary.
+- All cameras bound at one time must share the same vertical FOV.
+- The UniSim adapter targets CUDA only; CUDA Graph capture is not declared.
+- Static backgrounds use light-field approximation; dynamic geometry is depth-tested against them.
+- Tensor `env_ids` renders the full batch before selecting rows. Duplicate or out-of-range IDs are validated on GPU and reported at the `close()` cold boundary.
 
-## 📚 Documentation
+## Documentation & examples
 
-- 🛠️ [Installation guide](docs/installation.md)
-- 🚀 [Quickstart](docs/quickstart.md)
-- 🧩 [Simulator adapters](docs/adapters.md)
-- 🧊 [Scene Capsules](docs/scene_capsules.md)
-- 🏙️ [SpatialWorld-Bench](docs/spatialworld_bench.md)
-- 🏗️ [Architecture](docs/architecture.md)
-- 📦 [Releasing](docs/releasing.md)
-- 🧪 [Examples](scripts/examples/README.md)
+| Guide | Contents |
+| :--- | :--- |
+| [Installation](docs/installation.md) | Hardware matrix, CMake AOT builds, environment variables, troubleshooting |
+| [Quickstart](docs/quickstart.md) | End-to-end UniSim integration |
+| [Adapters](docs/adapters.md) | Simulator adapters and standalone sensors |
+| [Scene Capsules](docs/scene_capsules.md) | Capsule format, baking, and probing |
+| [SpatialWorld-Bench](docs/spatialworld_bench.md) | Benchmark protocol |
+| [Architecture](docs/architecture.md) | SplitSpace kernels and memory layout |
+| [Examples](scripts/examples/README.md) | Runnable scripts and MuJoCo / Metal demos |
+| [Releasing](docs/releasing.md) | Tag-driven CI, prebuilt wheel pipeline, PyPI Trusted Publishing |
 
-## 🤝 Development & contributing
+## Development
+
+Clone with the pinned UniSim contract submodule:
 
 ```bash
+git clone --recurse-submodules https://github.com/unilabsim/uniraster.git
+cd uniraster
 uv sync --frozen
+```
+
+If cloned without submodules, run `git submodule update --init --recursive` first.
+
+```bash
 uv run --frozen pytest
 uv run --frozen ruff check .
 uv build
 uv run --frozen twine check dist/*
 ```
 
-The test suite covers scene conversion, primitive triangulation, plugin factory dispatch, fixed and body-mounted OpenGL cameras, persistent tensor outputs, host-transfer and synchronization audits, and the official `unisim.assert_batch_renderer_conformance` device-only lifecycle check. CUDA tests skip on machines without a CUDA device; Metal integration tests run on macOS.
+Tests cover scene conversion, primitive triangulation, factory dispatch, fixed and body-mounted cameras, persistent tensor outputs, host-transfer audits, and `unisim.assert_batch_renderer_conformance`. CUDA tests skip without a CUDA device; Metal integration tests run on macOS. Bug reports and adapter contributions are welcome on [GitHub Issues](https://github.com/unilabsim/uniraster/issues).
 
-Questions, bug reports, and new backend or adapter contributions are welcome on [GitHub Issues](https://github.com/unilabsim/uniraster/issues).
+## Acknowledgments & citation
 
-## 🔗 Relationship to SpatialRT & citation
+UniRaster's SplitSpace operator, Scene Capsule format, and native CUDA/Metal kernels are derived from [SpatialRT](https://github.com/xkqin/SpatialRT) ([spatialrt.com](https://spatialrt.com)), adapted to the UniSim `BatchRenderer` plugin contract. Original Apache-2.0 copyright notices are preserved in source files.
 
-UniRaster is derived from [SpatialRT](https://github.com/xkqin/SpatialRT), including its SplitSpace operator, Scene Capsule implementation, native CUDA/Metal sources, and associated tools. This repository intentionally does **not** carry over SpatialRT's Git history, and original copyright notices are retained in the source files.
-
-If you use the underlying SplitSpace research, please cite the original SpatialRT paper:
+If you use the underlying SplitSpace research, please cite the SpatialRT paper:
 
 ```bibtex
 @article{qin2026spatialrt,
@@ -153,6 +142,6 @@ If you use the underlying SplitSpace research, please cite the original SpatialR
 }
 ```
 
-## ⚖️ License
+## License
 
-[Apache License 2.0](LICENSE). SpatialRT's project website is [spatialrt.com](https://spatialrt.com).
+[Apache License 2.0](LICENSE)
