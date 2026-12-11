@@ -71,7 +71,9 @@ def main() -> None:
     top = np.concatenate(mid_frames[:2], axis=1)
     bottom = np.concatenate(mid_frames[2:], axis=1)
     Image.fromarray(np.concatenate([top, bottom], axis=0)).save(OUT_DIR / "metal_mujoco_contact_sheet.png")
-    (OUT_DIR / "validation.json").write_text(json.dumps({"status": "passed", "videos": results}, indent=2), encoding="utf-8")
+    (OUT_DIR / "validation.json").write_text(
+        json.dumps({"status": "passed", "videos": results}, indent=2), encoding="utf-8"
+    )
     print("All video decode, duration, frame-count, content, and motion checks passed.")
 
 

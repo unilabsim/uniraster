@@ -27,13 +27,17 @@ def _cmd_compile(args: argparse.Namespace) -> int:
 
         t0 = time.perf_counter()
         so_path = ensure_uniraster_metal_lib(force_recompile=args.force)
-        print(f"[UniRaster] Compiled SplitSpace Metal library in {time.perf_counter() - t0:.2f}s -> {so_path}")
+        print(
+            f"[UniRaster] Compiled SplitSpace Metal library in {time.perf_counter() - t0:.2f}s -> {so_path}"
+        )
     else:
         from .ops.compiler import ensure_uniraster_cuda_lib
 
         t0 = time.perf_counter()
         so_path = ensure_uniraster_cuda_lib(device=args.device, force_recompile=args.force)
-        print(f"[UniRaster] Compiled & staged SplitSpace CUDA library in {time.perf_counter() - t0:.2f}s -> {so_path}")
+        print(
+            f"[UniRaster] Compiled & staged SplitSpace CUDA library in {time.perf_counter() - t0:.2f}s -> {so_path}"
+        )
     return 0
 
 
@@ -78,7 +82,8 @@ def _cmd_smoke_test(args: argparse.Namespace) -> int:
     links[:, 1, :3] = torch.tensor([1.5, -0.4, 0.25], device=dev)
     links[:, 1, 3] = 1.0
 
-    for _ in range(10):
+    rgbd = sensor.render_from_isaac_states(pos, quat, dynamic_link_states_w=links)
+    for _ in range(9):
         rgbd = sensor.render_from_isaac_states(pos, quat, dynamic_link_states_w=links)
     torch.cuda.synchronize(dev)
 
@@ -90,15 +95,21 @@ def _cmd_smoke_test(args: argparse.Namespace) -> int:
     dt = time.perf_counter() - t1
     fps = (args.num_envs * iters) / dt
     clr = sensor.query_esdf_clearance_m(pos[:4])
-    vram_gib = torch.cuda.max_memory_allocated(dev) / (1024 ** 3)
+    vram_gib = torch.cuda.max_memory_allocated(dev) / (1024**3)
 
-    print(f"  [2/3] Output RGB-D shape={tuple(rgbd.shape)} dtype={rgbd.dtype} mean_depth={float(rgbd[..., 3].mean()):.2f}m")
-    print(f"  [3/3] Throughput ({args.num_envs} envs @ 128x128): {fps:,.1f} FPS/GPU | Peak VRAM: {vram_gib:.2f} GiB | ESDF={clr.cpu().tolist()}")
+    print(
+        f"  [2/3] Output RGB-D shape={tuple(rgbd.shape)} dtype={rgbd.dtype} mean_depth={float(rgbd[..., 3].mean()):.2f}m"
+    )
+    print(
+        f"  [3/3] Throughput ({args.num_envs} envs @ 128x128): {fps:,.1f} FPS/GPU | Peak VRAM: {vram_gib:.2f} GiB | ESDF={clr.cpu().tolist()}"
+    )
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="uniraster", description="UniRaster Pure-CUDA Embodied Interaction Engine CLI")
+    parser = argparse.ArgumentParser(
+        prog="uniraster", description="UniRaster Pure-CUDA Embodied Interaction Engine CLI"
+    )
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("info", help="Print UniRaster version, CUDA compiler, and GPU diagnostics")
@@ -110,7 +121,9 @@ def main() -> int:
     p_insp = sub.add_parser("inspect", help="Validate and inspect a UniRaster Scene Capsule (.npz)")
     p_insp.add_argument("capsule", help="Path to .npz scene capsule")
 
-    p_smk = sub.add_parser("smoke-test", help="Bake a synthetic arena capsule and benchmark pure-CUDA SplitSpace FPS")
+    p_smk = sub.add_parser(
+        "smoke-test", help="Bake a synthetic arena capsule and benchmark pure-CUDA SplitSpace FPS"
+    )
     p_smk.add_argument("--device", default="cuda:0")
     p_smk.add_argument("--num-envs", type=int, default=1024)
 

@@ -34,7 +34,9 @@ class ESDFCollider:
         elif grid_t.ndim == 5:
             self.grid = grid_t.to(self.dev).contiguous()
         else:
-            raise ValueError(f"Expected 3D [Nx, Ny, Nz] or 5D [1, 1, Nz, Ny, Nx] ESDF grid, got {tuple(grid_t.shape)}")
+            raise ValueError(
+                f"Expected 3D [Nx, Ny, Nz] or 5D [1, 1, Nz, Ny, Nx] ESDF grid, got {tuple(grid_t.shape)}"
+            )
 
         b = torch.as_tensor(bounds_m, dtype=torch.float32, device=self.dev).reshape(6)
         self.bmin = torch.stack([b[0], b[2], b[4]])
@@ -99,7 +101,9 @@ class ESDFCollider:
         """
         alphas = torch.linspace(0.0, 1.0, steps=max(2, int(num_substeps)), device=self.dev)
         # [N, S, 3]
-        seg_pts = p_start_w.unsqueeze(1) * (1.0 - alphas.view(1, -1, 1)) + p_end_w.unsqueeze(1) * alphas.view(1, -1, 1)
+        seg_pts = p_start_w.unsqueeze(1) * (1.0 - alphas.view(1, -1, 1)) + p_end_w.unsqueeze(1) * alphas.view(
+            1, -1, 1
+        )
         clr = self.query_clearance_m(seg_pts, env_origins=env_origins)
         min_clr = clr.min(dim=1).values
         collided = min_clr <= float(agent_radius_m)

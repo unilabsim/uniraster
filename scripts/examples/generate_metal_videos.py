@@ -43,12 +43,15 @@ def normalize(v: np.ndarray, axis: int = -1) -> np.ndarray:
 def quat_mul_wxyz(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     aw, ax, ay, az = a
     bw, bx, by, bz = b
-    return np.array([
-        aw * bw - ax * bx - ay * by - az * bz,
-        aw * bx + ax * bw + ay * bz - az * by,
-        aw * by - ax * bz + ay * bw + az * bx,
-        aw * bz + ax * by - ay * bx + az * bw,
-    ], dtype=np.float32)
+    return np.array(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ],
+        dtype=np.float32,
+    )
 
 
 def quat_euler(pitch: float = 0.0, yaw: float = 0.0) -> np.ndarray:
@@ -68,22 +71,41 @@ def camera_pose(eye: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.nda
     trace = float(np.trace(rot))
     if trace > 0:
         s = math.sqrt(trace + 1.0) * 2
-        q = np.array([0.25 * s, (rot[2, 1] - rot[1, 2]) / s,
-                      (rot[0, 2] - rot[2, 0]) / s, (rot[1, 0] - rot[0, 1]) / s])
+        q = np.array(
+            [0.25 * s, (rot[2, 1] - rot[1, 2]) / s, (rot[0, 2] - rot[2, 0]) / s, (rot[1, 0] - rot[0, 1]) / s]
+        )
     else:
         i = int(np.argmax(np.diag(rot)))
         if i == 0:
             s = math.sqrt(1.0 + rot[0, 0] - rot[1, 1] - rot[2, 2]) * 2
-            q = np.array([(rot[2, 1] - rot[1, 2]) / s, 0.25 * s,
-                          (rot[0, 1] + rot[1, 0]) / s, (rot[0, 2] + rot[2, 0]) / s])
+            q = np.array(
+                [
+                    (rot[2, 1] - rot[1, 2]) / s,
+                    0.25 * s,
+                    (rot[0, 1] + rot[1, 0]) / s,
+                    (rot[0, 2] + rot[2, 0]) / s,
+                ]
+            )
         elif i == 1:
             s = math.sqrt(1.0 + rot[1, 1] - rot[0, 0] - rot[2, 2]) * 2
-            q = np.array([(rot[0, 2] - rot[2, 0]) / s, (rot[0, 1] + rot[1, 0]) / s,
-                          0.25 * s, (rot[1, 2] + rot[2, 1]) / s])
+            q = np.array(
+                [
+                    (rot[0, 2] - rot[2, 0]) / s,
+                    (rot[0, 1] + rot[1, 0]) / s,
+                    0.25 * s,
+                    (rot[1, 2] + rot[2, 1]) / s,
+                ]
+            )
         else:
             s = math.sqrt(1.0 + rot[2, 2] - rot[0, 0] - rot[1, 1]) * 2
-            q = np.array([(rot[1, 0] - rot[0, 1]) / s, (rot[0, 2] + rot[2, 0]) / s,
-                          (rot[1, 2] + rot[2, 1]) / s, 0.25 * s])
+            q = np.array(
+                [
+                    (rot[1, 0] - rot[0, 1]) / s,
+                    (rot[0, 2] + rot[2, 0]) / s,
+                    (rot[1, 2] + rot[2, 1]) / s,
+                    0.25 * s,
+                ]
+            )
     return eye, normalize(q.astype(np.float32)), (fwd, right, up)
 
 
@@ -99,8 +121,9 @@ def to_lh_poses(states: np.ndarray) -> np.ndarray:
     states = np.asarray(states, dtype=np.float32)
     pos = states[:, :3]
     q = states[:, 3:7]
-    return np.stack([pos[:, 0] * 100, -pos[:, 1] * 100, pos[:, 2] * 100,
-                     -q[:, 1], q[:, 2], -q[:, 3], q[:, 0]], axis=-1)[None].astype(np.float32)
+    return np.stack(
+        [pos[:, 0] * 100, -pos[:, 1] * 100, pos[:, 2] * 100, -q[:, 1], q[:, 2], -q[:, 3], q[:, 0]], axis=-1
+    )[None].astype(np.float32)
 
 
 def uv_sphere(radius: float, rings: int = 16, sectors: int = 24) -> tuple[np.ndarray, np.ndarray]:
@@ -109,8 +132,13 @@ def uv_sphere(radius: float, rings: int = 16, sectors: int = 24) -> tuple[np.nda
         phi = math.pi * r / rings
         for s in range(sectors):
             theta = 2 * math.pi * s / sectors
-            vertices.append([radius * math.sin(phi) * math.cos(theta),
-                             radius * math.sin(phi) * math.sin(theta), radius * math.cos(phi)])
+            vertices.append(
+                [
+                    radius * math.sin(phi) * math.cos(theta),
+                    radius * math.sin(phi) * math.sin(theta),
+                    radius * math.cos(phi),
+                ]
+            )
     vertices.append([0.0, 0.0, -radius])
     bottom = len(vertices) - 1
     faces: list[list[int]] = []
@@ -143,8 +171,9 @@ def trace_room(origins: np.ndarray, dirs: np.ndarray) -> tuple[np.ndarray, np.nd
     o = np.broadcast_to(origins, shape + (3,)).reshape(-1, 3).astype(np.float32)
     d = normalize(dirs.reshape(-1, 3).astype(np.float32))
     best = np.full(len(d), 8.0, dtype=np.float32)
-    rgb = np.stack([0.36 - 0.10 * d[:, 2], 0.50 - 0.06 * d[:, 2],
-                    0.68 + 0.06 * d[:, 2]], axis=-1).astype(np.float32)
+    rgb = np.stack([0.36 - 0.10 * d[:, 2], 0.50 - 0.06 * d[:, 2], 0.68 + 0.06 * d[:, 2]], axis=-1).astype(
+        np.float32
+    )
     rgb = np.clip(rgb, 0, 1)
 
     def apply(mask: np.ndarray, t: np.ndarray, color: np.ndarray) -> None:
@@ -157,8 +186,9 @@ def trace_room(origins: np.ndarray, dirs: np.ndarray) -> tuple[np.ndarray, np.nd
     p_floor = o + d * floor_t[:, None]
     floor_mask = (np.abs(p_floor[:, 0]) <= 3.5) & (np.abs(p_floor[:, 1]) <= 3.5)
     checker = (np.floor(p_floor[:, 0]) + np.floor(p_floor[:, 1])).astype(np.int32) % 2
-    floor_color = np.where(checker[:, None] == 0,
-                           np.array([0.70, 0.73, 0.77]), np.array([0.30, 0.34, 0.40])).astype(np.float32)
+    floor_color = np.where(
+        checker[:, None] == 0, np.array([0.70, 0.73, 0.77]), np.array([0.30, 0.34, 0.40])
+    ).astype(np.float32)
     apply(floor_mask, floor_t, floor_color)
 
     wall_specs = [
@@ -191,8 +221,10 @@ def trace_room(origins: np.ndarray, dirs: np.ndarray) -> tuple[np.ndarray, np.nd
 def make_room_capsule(path: Path, face_res: int = 64) -> Path:
     if path.exists():
         return path
-    probe_pos = np.asarray([[x, y, 1.35] for y in (-2.4, -1.2, 0.0, 1.2, 2.4)
-                            for x in (-2.4, -1.2, 0.0, 1.2, 2.4)], dtype=np.float32)
+    probe_pos = np.asarray(
+        [[x, y, 1.35] for y in (-2.4, -1.2, 0.0, 1.2, 2.4) for x in (-2.4, -1.2, 0.0, 1.2, 2.4)],
+        dtype=np.float32,
+    )
     dirs = _cubemap_ray_dirs_rh(face_res, torch.device("cpu")).numpy()
     rgb = np.empty((len(probe_pos), 6, face_res, face_res, 3), dtype=np.float32)
     radial = np.empty((len(probe_pos), 6, face_res, face_res), dtype=np.float32)
@@ -209,8 +241,9 @@ def make_room_capsule(path: Path, face_res: int = 64) -> Path:
 def depth_color(depth: np.ndarray, max_depth: float = 6.0) -> np.ndarray:
     d = np.clip(depth.astype(np.float32) / max_depth, 0, 1)
     anchors = np.array([0.0, 0.2, 0.45, 0.7, 1.0])
-    colors = np.array([[18, 24, 72], [32, 100, 190], [32, 190, 180],
-                       [235, 205, 60], [225, 65, 45]], dtype=np.float32)
+    colors = np.array(
+        [[18, 24, 72], [32, 100, 190], [32, 190, 180], [235, 205, 60], [225, 65, 45]], dtype=np.float32
+    )
     out = np.stack([np.interp(d, anchors, colors[:, c]) for c in range(3)], axis=-1)
     out[depth <= 0] = 0
     return out.astype(np.uint8)
@@ -229,18 +262,28 @@ def annotate_frame(frame: torch.Tensor, title: str, frame_idx: int, seconds: flo
     canvas.paste(Image.fromarray(rgb), (0, 30))
     canvas.paste(Image.fromarray(depth_color(depth)), (w + 12, 30))
     draw.text((8, h + 36), "Metal RGB", fill=(190, 205, 220), font=small)
-    draw.text((w + 20, h + 36), f"Planar depth 0-6m | mean {depth.mean():.2f}m", fill=(190, 205, 220), font=small)
+    draw.text(
+        (w + 20, h + 36), f"Planar depth 0-6m | mean {depth.mean():.2f}m", fill=(190, 205, 220), font=small
+    )
     return np.asarray(canvas)
 
 
-def write_video(name: str, title: str, frames: int, width: int, height: int,
-                render_fn: Callable[[int], torch.Tensor]) -> dict[str, Any]:
+def write_video(
+    name: str, title: str, frames: int, width: int, height: int, render_fn: Callable[[int], torch.Tensor]
+) -> dict[str, Any]:
     path = OUT_DIR / f"{name}.mp4"
     start = time.perf_counter()
     preview: Image.Image | None = None
     depth_min, depth_max = math.inf, -math.inf
-    with imageio.get_writer(path, fps=FPS, codec="libx264", quality=8, macro_block_size=1,
-                            ffmpeg_log_level="error", output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"]) as writer:
+    with imageio.get_writer(
+        path,
+        fps=FPS,
+        codec="libx264",
+        quality=8,
+        macro_block_size=1,
+        ffmpeg_log_level="error",
+        output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+    ) as writer:
         for i in range(frames):
             result = render_fn(i)
             depth = result[..., 3].float().numpy()
@@ -256,10 +299,16 @@ def write_video(name: str, title: str, frames: int, width: int, height: int,
         preview.save(OUT_DIR / f"{name}_preview.png")
     elapsed = time.perf_counter() - start
     metadata = {
-        "file": path.name, "frames": frames, "fps": FPS, "render_resolution": [width, height],
-        "video_resolution": list(annotated.shape[1::-1]), "seconds": round(frames / FPS, 3),
-        "depth_min_m": round(depth_min, 4), "depth_max_m": round(depth_max, 4),
-        "generation_seconds": round(elapsed, 3), "frames_per_second": round(frames / elapsed, 2),
+        "file": path.name,
+        "frames": frames,
+        "fps": FPS,
+        "render_resolution": [width, height],
+        "video_resolution": list(annotated.shape[1::-1]),
+        "seconds": round(frames / FPS, 3),
+        "depth_min_m": round(depth_min, 4),
+        "depth_max_m": round(depth_max, 4),
+        "generation_seconds": round(elapsed, 3),
+        "frames_per_second": round(frames / elapsed, 2),
     }
     print(f"  wrote {path.name}: {metadata['frames_per_second']} generation FPS", flush=True)
     return metadata
@@ -280,18 +329,36 @@ def standalone_lightfield(capsule: Path, frames: int, width: int, height: int) -
         a = -1.15 + 0.34 * t
         # Stay above the 1.70 m baked pillar at (2.25, -1.65); the old 1.65 m
         # orbit crossed its volume around frames 30–45 and caused false jumps.
-        eye, q, _ = camera_pose(np.array([2.8 * math.cos(a), 2.8 * math.sin(a), 2.10]), np.array([0, 0, 0.48]))
-        states = np.array([
-            [-1.10 + 0.22 * math.sin(t), -0.55, 0.28, *quat_euler(0.25 * math.sin(t), 0.8 * t)],
-            [0.88 * math.cos(0.8 * t), 0.88 * math.sin(0.8 * t), 0.34 + 0.16 * abs(math.sin(1.7 * t)), 1, 0, 0, 0],
-            [0.65, -0.85 + 0.18 * math.cos(t), 0.43, *quat_euler(0.35 * math.sin(0.8 * t), 0.5 * t)],
-            [-0.35, 1.10, 0.20 + 0.12 * math.sin(1.4 * t), *quat_euler(0.2, -0.9 * t)],
-        ], dtype=np.float32)
+        eye, q, _ = camera_pose(
+            np.array([2.8 * math.cos(a), 2.8 * math.sin(a), 2.10]), np.array([0, 0, 0.48])
+        )
+        states = np.array(
+            [
+                [-1.10 + 0.22 * math.sin(t), -0.55, 0.28, *quat_euler(0.25 * math.sin(t), 0.8 * t)],
+                [
+                    0.88 * math.cos(0.8 * t),
+                    0.88 * math.sin(0.8 * t),
+                    0.34 + 0.16 * abs(math.sin(1.7 * t)),
+                    1,
+                    0,
+                    0,
+                    0,
+                ],
+                [0.65, -0.85 + 0.18 * math.cos(t), 0.43, *quat_euler(0.35 * math.sin(0.8 * t), 0.5 * t)],
+                [-0.35, 1.10, 0.20 + 0.12 * math.sin(1.4 * t), *quat_euler(0.2, -0.9 * t)],
+            ],
+            dtype=np.float32,
+        )
         return sensor.render_from_isaac_states(
-            torch.from_numpy(eye[None]), torch.from_numpy(q[None]), dynamic_link_states_w=torch.from_numpy(states[None]))
+            torch.from_numpy(eye[None]),
+            torch.from_numpy(q[None]),
+            dynamic_link_states_w=torch.from_numpy(states[None]),
+        )
 
     try:
-        return write_video("standalone_lightfield", "Standalone | Light-field RGB-D", frames, width, height, render)
+        return write_video(
+            "standalone_lightfield", "Standalone | Light-field RGB-D", frames, width, height, render
+        )
     finally:
         sensor.close()
 
@@ -303,14 +370,23 @@ def standalone_gbuffer(frames: int, width: int, height: int) -> dict[str, Any]:
     reg.add_link_mesh(v, f, color_rgb=(0.16, 0.70, 0.84), roughness=0.22, name="sphere")
     reg.add_cylinder_link(0.22, 0.75, color_rgb=(0.75, 0.32, 0.82), name="cylinder")
     sensor = uniraster.GBufferSplitSpaceSensor(
-        reg, np.zeros((1, height, width, 3), dtype=np.uint8),
-        np.zeros((1, height, width), dtype=np.float32), 1, fov_deg=70, device="metal")
-    yy, xx = np.meshgrid(np.arange(height, dtype=np.float32), np.arange(width, dtype=np.float32), indexing="ij")
+        reg,
+        np.zeros((1, height, width, 3), dtype=np.uint8),
+        np.zeros((1, height, width), dtype=np.float32),
+        1,
+        fov_deg=70,
+        device="metal",
+    )
+    yy, xx = np.meshgrid(
+        np.arange(height, dtype=np.float32), np.arange(width, dtype=np.float32), indexing="ij"
+    )
 
     def render(i: int) -> torch.Tensor:
         t = i / FPS
-        eye, q, basis = camera_pose(np.array([2.6 - 0.22 * t, -2.65 + 0.12 * math.sin(t), 1.5 + 0.12 * math.sin(t)]),
-                                    np.array([0, 0, 0.5]))
+        eye, q, basis = camera_pose(
+            np.array([2.6 - 0.22 * t, -2.65 + 0.12 * math.sin(t), 1.5 + 0.12 * math.sin(t)]),
+            np.array([0, 0, 0.5]),
+        )
         fwd, right, up = basis
         focal = 0.5 * width / math.tan(math.radians(sensor.fov_deg * 0.5))
         rx = (xx + 0.5 - 0.5 * width) / focal
@@ -319,15 +395,20 @@ def standalone_gbuffer(frames: int, width: int, height: int) -> dict[str, Any]:
         rgb, radial = trace_room(np.broadcast_to(eye, dirs.shape), dirs)
         sensor.bg_rgb[0] = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
         sensor.bg_depth[0] = radial * (dirs * fwd).sum(axis=-1) * 100
-        states = np.array([
-            [-0.85, -0.25, 0.32, *quat_euler(0.3 * math.sin(t), 1.1 * t)],
-            [0.75 * math.cos(t), 0.75 * math.sin(t), 0.40 + 0.12 * math.sin(2 * t), 1, 0, 0, 0],
-            [0.70, 0.65, 0.40, *quat_euler(0.4 * math.sin(0.7 * t), -0.5 * t)],
-        ], dtype=np.float32)
+        states = np.array(
+            [
+                [-0.85, -0.25, 0.32, *quat_euler(0.3 * math.sin(t), 1.1 * t)],
+                [0.75 * math.cos(t), 0.75 * math.sin(t), 0.40 + 0.12 * math.sin(2 * t), 1, 0, 0, 0],
+                [0.70, 0.65, 0.40, *quat_euler(0.4 * math.sin(0.7 * t), -0.5 * t)],
+            ],
+            dtype=np.float32,
+        )
         return sensor.render(to_lh_poses(states), camera_deg(eye, q, basis))
 
     try:
-        return write_video("standalone_gbuffer", "Standalone | Live G-buffer fusion", frames, width, height, render)
+        return write_video(
+            "standalone_gbuffer", "Standalone | Live G-buffer fusion", frames, width, height, render
+        )
     finally:
         sensor.close()
 
@@ -346,29 +427,43 @@ def mujoco_rigid(capsule: Path, frames: int, width: int, height: int) -> dict[st
     """)
     data = mujoco.MjData(model)
     mujoco.mj_resetData(model, data)
-    for name, velocity in [("red_box", [0.30, 0.08, 0.2, 0.8, 0.4, 0.6]),
-                           ("green_sphere", [-0.15, -0.12, 0.0, 0.3, 0.5, 0.2]),
-                           ("blue_capsule", [-0.25, 0.10, 0.3, 1.0, 0.2, 0.7])]:
+    for name, velocity in [
+        ("red_box", [0.30, 0.08, 0.2, 0.8, 0.4, 0.6]),
+        ("green_sphere", [-0.15, -0.12, 0.0, 0.3, 0.5, 0.2]),
+        ("blue_capsule", [-0.25, 0.10, 0.3, 1.0, 0.2, 0.7]),
+    ]:
         # In this model free joints are anonymous; body order gives their DOF addresses.
         bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
         jadr = int(model.body_jntadr[bid])
         dof_adr = int(model.jnt_dofadr[jadr])
-        data.qvel[dof_adr:dof_adr + 6] = velocity
+        data.qvel[dof_adr : dof_adr + 6] = velocity
     mujoco.mj_forward(model, data)
-    bridge = attach_uniraster_to_mujoco(model, capsule, num_envs=1, width=width, height=height,
-                                                   fov_deg=72, offset_pos=(0, 0, 0), device="metal")
+    bridge = attach_uniraster_to_mujoco(
+        model,
+        capsule,
+        num_envs=1,
+        width=width,
+        height=height,
+        fov_deg=72,
+        offset_pos=(0, 0, 0),
+        device="metal",
+    )
 
     def render(i: int) -> torch.Tensor:
         t = i / FPS
         a = -1.0 + 0.12 * math.sin(0.5 * t)
-        eye, q, _ = camera_pose(np.array([3.0 * math.cos(a), 3.0 * math.sin(a), 2.05]), np.array([0, 0, 0.55]))
+        eye, q, _ = camera_pose(
+            np.array([3.0 * math.cos(a), 3.0 * math.sin(a), 2.05]), np.array([0, 0, 0.55])
+        )
         result = bridge.render_mjdata_batch(data, cam_pos_w=eye, cam_quat_wxyz=q)
         mujoco.mj_step(model, data)
         mujoco.mj_step(model, data)
         return result
 
     try:
-        return write_video("mujoco_rigid_bodies", "MuJoCo CPU | Free rigid bodies", frames, width, height, render)
+        return write_video(
+            "mujoco_rigid_bodies", "MuJoCo CPU | Free rigid bodies", frames, width, height, render
+        )
     finally:
         bridge.close()
 
@@ -406,21 +501,33 @@ def mujoco_arm(capsule: Path, frames: int, width: int, height: int) -> dict[str,
     """)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    bridge = attach_uniraster_to_mujoco(model, capsule, num_envs=1, width=width, height=height,
-                                                   fov_deg=70, offset_pos=(0, 0, 0), device="metal")
+    bridge = attach_uniraster_to_mujoco(
+        model,
+        capsule,
+        num_envs=1,
+        width=width,
+        height=height,
+        fov_deg=70,
+        offset_pos=(0, 0, 0),
+        device="metal",
+    )
 
     def render(i: int) -> torch.Tensor:
         t = i / FPS
         data.ctrl[:] = (0.72 * math.sin(1.1 * t), 0.95 * math.sin(1.4 * t + 0.4), 1.4 * math.sin(1.8 * t))
         a = -1.30 + 0.16 * math.sin(0.4 * t)
-        eye, q, _ = camera_pose(np.array([2.7 * math.cos(a), 2.7 * math.sin(a), 1.65]), np.array([0.2, 0, 0.72]))
+        eye, q, _ = camera_pose(
+            np.array([2.7 * math.cos(a), 2.7 * math.sin(a), 1.65]), np.array([0.2, 0, 0.72])
+        )
         result = bridge.render_mjdata_batch(data, cam_pos_w=eye, cam_quat_wxyz=q)
         mujoco.mj_step(model, data)
         mujoco.mj_step(model, data)
         return result
 
     try:
-        return write_video("mujoco_articulated_arm", "MuJoCo CPU | Actuated 3-joint arm", frames, width, height, render)
+        return write_video(
+            "mujoco_articulated_arm", "MuJoCo CPU | Actuated 3-joint arm", frames, width, height, render
+        )
     finally:
         bridge.close()
 
@@ -431,16 +538,26 @@ def make_overview(names: list[str], frames: int) -> None:
     try:
         first = [np.asarray(r.get_data(0)) for r in readers]
         cell_h, cell_w = first[0].shape[:2]
-        with imageio.get_writer(path, fps=FPS, codec="libx264", quality=8, macro_block_size=1,
-                                ffmpeg_log_level="error", output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"]) as writer:
+        with imageio.get_writer(
+            path,
+            fps=FPS,
+            codec="libx264",
+            quality=8,
+            macro_block_size=1,
+            ffmpeg_log_level="error",
+            output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+        ) as writer:
             for i in range(frames):
                 cells = [np.asarray(r.get_data(i)) for r in readers]
                 top = np.concatenate([cells[0], cells[1]], axis=1)
                 bottom = np.concatenate([cells[2], cells[3]], axis=1)
                 writer.append_data(np.concatenate([top, bottom], axis=0))
-        Image.fromarray(np.concatenate([
-            np.concatenate([first[0], first[1]], axis=1),
-            np.concatenate([first[2], first[3]], axis=1)], axis=0)).save(OUT_DIR / "metal_mujoco_showcase_preview.png")
+        Image.fromarray(
+            np.concatenate(
+                [np.concatenate([first[0], first[1]], axis=1), np.concatenate([first[2], first[3]], axis=1)],
+                axis=0,
+            )
+        ).save(OUT_DIR / "metal_mujoco_showcase_preview.png")
         print(f"  wrote {path.name} ({cell_w * 2}x{cell_h * 2})", flush=True)
     finally:
         for reader in readers:
@@ -452,8 +569,16 @@ def main() -> None:
     parser.add_argument("--frames", type=int, default=96)
     parser.add_argument("--width", type=int, default=256)
     parser.add_argument("--height", type=int, default=192)
-    parser.add_argument("--only", choices=["standalone_lightfield", "standalone_gbuffer", "mujoco_rigid_bodies",
-                                            "mujoco_articulated_arm"], action="append")
+    parser.add_argument(
+        "--only",
+        choices=[
+            "standalone_lightfield",
+            "standalone_gbuffer",
+            "mujoco_rigid_bodies",
+            "mujoco_articulated_arm",
+        ],
+        action="append",
+    )
     args = parser.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     capsule = make_room_capsule(OUT_DIR / "procedural_room_capsule_25x64.npz")
@@ -470,10 +595,19 @@ def main() -> None:
         metadata.append(jobs[name]())
     if not args.only:
         make_overview(list(jobs), args.frames)
-    (OUT_DIR / "metadata.json").write_text(json.dumps({
-        "backend": "UniRaster native Metal", "device": "Apple Metal system default",
-        "mujoco_version": mujoco.__version__, "torch_version": torch.__version__, "videos": metadata,
-    }, indent=2), encoding="utf-8")
+    (OUT_DIR / "metadata.json").write_text(
+        json.dumps(
+            {
+                "backend": "UniRaster native Metal",
+                "device": "Apple Metal system default",
+                "mujoco_version": mujoco.__version__,
+                "torch_version": torch.__version__,
+                "videos": metadata,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

@@ -79,7 +79,9 @@ def main() -> None:
         rgbd = bridge.render_mjdata_batch(mj_datas)
     torch.cuda.synchronize()
     fps = (num_envs * 50) / (time.perf_counter() - t0)
-    print(f"[UniRaster x MuJoCo] Rendered {tuple(rgbd.shape)} ({rgbd.dtype}) at {fps:,.1f} visual FPS (0 EGL contexts)!")
+    print(
+        f"[UniRaster x MuJoCo] Rendered {tuple(rgbd.shape)} ({rgbd.dtype}) at {fps:,.1f} visual FPS (0 EGL contexts)!"
+    )
 
 
 if __name__ == "__main__":

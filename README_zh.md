@@ -50,9 +50,7 @@ cameras = backend.get_render_cameras(("front",), width=128, height=128)
 renderer.materialize(scene)
 renderer.bind_pose_layout(scene.body_names)
 renderer.bind_cameras(cameras)  # 烘焙共享 Scene Capsule
-renderer.update_pose_tensor(
-    PoseTensorView(scene.body_names, body_pos_w, body_quat_w)
-)
+renderer.update_pose_tensor(PoseTensorView(scene.body_names, body_pos_w, body_quat_w))
 result = renderer.render_tensor(env_origins=env_origins)
 rgbd = result.rgbd  # [64, 1, 128, 128, 4]：RGB 位于 [0, 1]，第 4 通道为 z-depth（米）
 ```
@@ -68,6 +66,9 @@ uv sync --frozen
 
 uv run --frozen pytest
 uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+uv run --frozen mypy src/uniraster
+uv run --frozen pyright
 ```
 
 ## 📚 文档

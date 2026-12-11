@@ -14,6 +14,7 @@ from __future__ import annotations
 import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -60,7 +61,9 @@ def load_obj_or_stl_mesh(mesh_path: str | Path) -> tuple[np.ndarray, np.ndarray]
         t_arr = np.arange(len(v_arr), dtype=np.int32).reshape(-1, 3)
         return v_arr, t_arr
 
-    raise ValueError(f"Unsupported mesh extension {suf!r} (expected .obj or .stl; or pass numpy arrays directly).")
+    raise ValueError(
+        f"Unsupported mesh extension {suf!r} (expected .obj or .stl; or pass numpy arrays directly)."
+    )
 
 
 def load_urdf_dynamic_links(
@@ -96,15 +99,36 @@ def load_urdf_dynamic_links(
         elif box_el is not None and "size" in box_el.attrib:
             sx, sy, sz = [float(x) for x in box_el.attrib["size"].split()]
             hx, hy, hz = 0.5 * sx, 0.5 * sy, 0.5 * sz
-            v_arr = np.array([
-                [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
-                [-hx, -hy,  hz], [hx, -hy,  hz], [hx, hy,  hz], [-hx, hy,  hz],
-            ], dtype=np.float32)
-            f_arr = np.array([
-                [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-                [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-                [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-            ], dtype=np.int32)
+            v_arr = np.array(
+                [
+                    [-hx, -hy, -hz],
+                    [hx, -hy, -hz],
+                    [hx, hy, -hz],
+                    [-hx, hy, -hz],
+                    [-hx, -hy, hz],
+                    [hx, -hy, hz],
+                    [hx, hy, hz],
+                    [-hx, hy, hz],
+                ],
+                dtype=np.float32,
+            )
+            f_arr = np.array(
+                [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    [0, 1, 5],
+                    [0, 5, 4],
+                    [2, 3, 7],
+                    [2, 7, 6],
+                    [1, 2, 6],
+                    [1, 6, 5],
+                    [3, 0, 4],
+                    [3, 4, 7],
+                ],
+                dtype=np.int32,
+            )
         if v_arr is not None and f_arr is not None:
             link_geoms[lname] = (v_arr, f_arr)
 
@@ -130,14 +154,17 @@ def _cubemap_ray_dirs_rh(face_res: int, device: torch.device) -> torch.Tensor:
     ry, rx = torch.meshgrid(ry_1d, rx_1d, indexing="ij")
     ones = torch.ones_like(rx)
 
-    faces = torch.stack([
-        torch.stack([ ones, -rx,   ry], dim=-1),
-        torch.stack([-ones,  rx,   ry], dim=-1),
-        torch.stack([  -rx, -ones, ry], dim=-1),
-        torch.stack([   rx,  ones, ry], dim=-1),
-        torch.stack([  -ry, -rx,  ones], dim=-1),
-        torch.stack([   ry, -rx, -ones], dim=-1),
-    ], dim=0)
+    faces = torch.stack(
+        [
+            torch.stack([ones, -rx, ry], dim=-1),
+            torch.stack([-ones, rx, ry], dim=-1),
+            torch.stack([-rx, -ones, ry], dim=-1),
+            torch.stack([rx, ones, ry], dim=-1),
+            torch.stack([-ry, -rx, ones], dim=-1),
+            torch.stack([ry, -rx, -ones], dim=-1),
+        ],
+        dim=0,
+    )
     return F.normalize(faces, dim=-1)
 
 
@@ -181,7 +208,9 @@ def _raycast_mesh_gpu(
             pvec = torch.linalg.cross(d_b, e2, dim=-1)
             det = (e1 * pvec).sum(dim=-1)
             valid = det.abs() > eps
-            inv_det = torch.where(valid, 1.0 / torch.where(valid, det, torch.ones_like(det)), torch.zeros_like(det))
+            inv_det = torch.where(
+                valid, 1.0 / torch.where(valid, det, torch.ones_like(det)), torch.zeros_like(det)
+            )
 
             tvec = o_b - v0
             u = (tvec * pvec).sum(dim=-1) * inv_det
@@ -204,11 +233,14 @@ def _raycast_mesh_gpu(
         best_fid[r0:r1] = bf
 
     up_z = dirs[:, 2].clamp(-1.0, 1.0)
-    sky_rgb = torch.stack([
-        0.62 - 0.18 * up_z.clamp_min(0.0),
-        0.74 - 0.12 * up_z.clamp_min(0.0),
-        0.90 - 0.04 * up_z.clamp_min(0.0),
-    ], dim=-1)
+    sky_rgb = torch.stack(
+        [
+            0.62 - 0.18 * up_z.clamp_min(0.0),
+            0.74 - 0.12 * up_z.clamp_min(0.0),
+            0.90 - 0.04 * up_z.clamp_min(0.0),
+        ],
+        dim=-1,
+    )
 
     hit_mask = best_fid >= 0
     out_rgb = sky_rgb.clone()
@@ -240,7 +272,9 @@ def _raycast_mesh_gpu(
                     pvec = torch.linalg.cross(d_b, tri_e2[None, f0:f1, :], dim=-1)
                     det = (tri_e1[None, f0:f1, :] * pvec).sum(dim=-1)
                     val = det.abs() > eps
-                    inv_d = torch.where(val, 1.0 / torch.where(val, det, torch.ones_like(det)), torch.zeros_like(det))
+                    inv_d = torch.where(
+                        val, 1.0 / torch.where(val, det, torch.ones_like(det)), torch.zeros_like(det)
+                    )
                     tvec = o_b - tri_v0[None, f0:f1, :]
                     u = (tvec * pvec).sum(dim=-1) * inv_d
                     val = val & (u >= 0.0) & (u <= 1.0)
@@ -258,7 +292,9 @@ def _raycast_mesh_gpu(
         amb = 0.28 + 0.18 * hemi
         shade = (amb + 0.72 * ndl_sun + 0.22 * ndl_fill).unsqueeze(-1)
         lin = albedo * shade
-        srgb = ((lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14)).clamp(0.0, 1.0).pow(1.0 / 2.2)
+        srgb = (
+            ((lin * (2.51 * lin + 0.03)) / (lin * (2.43 * lin + 0.59) + 0.14)).clamp(0.0, 1.0).pow(1.0 / 2.2)
+        )
         out_rgb[hit_idx] = srgb
 
     return (out_rgb.clamp(0.0, 1.0) * 255.0 + 0.5).to(torch.uint8), best_t
@@ -314,11 +350,13 @@ def bake_capsule_from_mesh_gpu(
 
     for pi in range(P):
         orig = torch.from_numpy(p_pos[pi]).to(dev).view(1, 3).expand(M, 3)
-        rgb_u8, dist_m = _raycast_mesh_gpu(orig, flat_dirs, v0, e1, e2, nrm, t_rgb, cast_sun_shadows=cast_sun_shadows)
+        rgb_u8, dist_m = _raycast_mesh_gpu(
+            orig, flat_dirs, v0, e1, e2, nrm, t_rgb, cast_sun_shadows=cast_sun_shadows
+        )
         probes_rgb[pi] = rgb_u8.reshape(6, face_res, face_res, 3).cpu().numpy()
         probes_rad_cm[pi] = (dist_m.reshape(6, face_res, face_res) * 100.0).cpu().numpy()
 
-    fields: dict[str, np.ndarray] = {
+    fields: dict[str, Any] = {
         "probes_pos_m": p_pos,
         "probes_rgb_u8": probes_rgb,
         "probes_rad_cm": probes_rad_cm,
@@ -374,17 +412,39 @@ def build_demo_arena_capsule(
     def add_box(cx, cy, cz, sx, sy, sz, rgb):
         nonlocal v_off
         hx, hy, hz = 0.5 * sx, 0.5 * sy, 0.5 * sz
-        bv = np.array([
-            [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
-            [cx + hx, cy + hy, cz - hz], [cx - hx, cy + hy, cz - hz],
-            [cx - hx, cy - hy, cz + hz], [cx + hx, cy - hy, cz + hz],
-            [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz],
-        ], dtype=np.float32)
-        bt = np.array([
-            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-            [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-            [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-        ], dtype=np.int32) + v_off
+        bv = np.array(
+            [
+                [cx - hx, cy - hy, cz - hz],
+                [cx + hx, cy - hy, cz - hz],
+                [cx + hx, cy + hy, cz - hz],
+                [cx - hx, cy + hy, cz - hz],
+                [cx - hx, cy - hy, cz + hz],
+                [cx + hx, cy - hy, cz + hz],
+                [cx + hx, cy + hy, cz + hz],
+                [cx - hx, cy + hy, cz + hz],
+            ],
+            dtype=np.float32,
+        )
+        bt = (
+            np.array(
+                [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    [0, 1, 5],
+                    [0, 5, 4],
+                    [2, 3, 7],
+                    [2, 7, 6],
+                    [1, 2, 6],
+                    [1, 6, 5],
+                    [3, 0, 4],
+                    [3, 4, 7],
+                ],
+                dtype=np.int32,
+            )
+            + v_off
+        )
         verts_list.append(bv)
         tris_list.append(bt)
         cols_list.append(np.tile(np.array(rgb, dtype=np.float32), (12, 1)))
@@ -395,14 +455,14 @@ def build_demo_arena_capsule(
             c = (0.74, 0.76, 0.80) if ((ix + iy) % 2 == 0) else (0.55, 0.58, 0.64)
             add_box(ix + 0.5, iy + 0.5, -0.05, 1.0, 1.0, 0.10, c)
 
-    add_box(0.0,  6.1, 1.2, 12.4, 0.2, 2.4, (0.85, 0.83, 0.78))
+    add_box(0.0, 6.1, 1.2, 12.4, 0.2, 2.4, (0.85, 0.83, 0.78))
     add_box(0.0, -6.1, 1.2, 12.4, 0.2, 2.4, (0.85, 0.83, 0.78))
-    add_box( 6.1, 0.0, 1.2, 0.2, 12.4, 2.4, (0.80, 0.82, 0.86))
+    add_box(6.1, 0.0, 1.2, 0.2, 12.4, 2.4, (0.80, 0.82, 0.86))
     add_box(-6.1, 0.0, 1.2, 0.2, 12.4, 2.4, (0.80, 0.82, 0.86))
 
-    add_box(2.2,  1.4, 0.9, 0.55, 0.55, 1.8, (0.82, 0.28, 0.22))
+    add_box(2.2, 1.4, 0.9, 0.55, 0.55, 1.8, (0.82, 0.28, 0.22))
     add_box(2.2, -1.4, 0.9, 0.55, 0.55, 1.8, (0.18, 0.52, 0.82))
-    add_box(4.2,  0.0, 1.0, 0.70, 0.70, 2.0, (0.20, 0.68, 0.46))
+    add_box(4.2, 0.0, 1.0, 0.70, 0.70, 2.0, (0.20, 0.68, 0.46))
     for step_i in range(4):
         h = 0.14 * (step_i + 1)
         add_box(1.5 + step_i * 0.45, 3.2, 0.5 * h, 0.45, 1.8, h, (0.76, 0.62, 0.42))
@@ -415,13 +475,16 @@ def build_demo_arena_capsule(
         [[px, py, 0.52] for px in (-3.2, -1.0, 1.2, 3.4) for py in (-3.6, -1.2, 1.2, 3.6)],
         dtype=np.float32,
     )
-    return bake_capsule_from_mesh_gpu(
-        verts_m,
-        tris,
-        probes_m,
-        out_capsule_path,
-        tri_colors_rgb=cols,
-        face_res=face_res,
-        esdf_res_m=0.12,
-        device=device,
+    return cast(
+        Path,
+        bake_capsule_from_mesh_gpu(
+            verts_m,
+            tris,
+            probes_m,
+            out_capsule_path,
+            tri_colors_rgb=cols,
+            face_res=face_res,
+            esdf_res_m=0.12,
+            device=device,
+        ),
     )

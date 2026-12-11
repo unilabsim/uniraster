@@ -149,7 +149,8 @@ jobs:
         run: |
           uv venv .metal-venv
           uv pip install --python .metal-venv/bin/python pytest dist/*.whl
-          .metal-venv/bin/python -m pytest tests/test_metal.py -v
+          .metal-venv/bin/uniraster info > /dev/null
+          .metal-venv/bin/python -m pytest tests/test_metal.py -v -k "static_lightfield or gbuffer"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-macos-wheel

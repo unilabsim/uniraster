@@ -27,11 +27,14 @@ def _quat_wxyz_to_rotmat(q: np.ndarray) -> np.ndarray:
     q = np.asarray(q, dtype=np.float64)
     q = q / max(float(np.linalg.norm(q)), 1e-12)
     w, x, y, z = q
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-    ], dtype=np.float32)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ],
+        dtype=np.float32,
+    )
 
 
 def _uv_sphere_mesh(radius: float, rings: int = 10, sectors: int = 16) -> tuple[np.ndarray, np.ndarray]:
@@ -100,15 +103,36 @@ def extract_mujoco_dynamic_meshes(
             gv, gf = None, None
             if gtype == int(mujoco.mjtGeom.mjGEOM_BOX):
                 hx, hy, hz = float(gsize[0]), float(gsize[1]), float(gsize[2])
-                gv = np.array([
-                    [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
-                    [-hx, -hy,  hz], [hx, -hy,  hz], [hx, hy,  hz], [-hx, hy,  hz],
-                ], dtype=np.float32)
-                gf = np.array([
-                    [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-                    [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-                    [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-                ], dtype=np.int32)
+                gv = np.array(
+                    [
+                        [-hx, -hy, -hz],
+                        [hx, -hy, -hz],
+                        [hx, hy, -hz],
+                        [-hx, hy, -hz],
+                        [-hx, -hy, hz],
+                        [hx, -hy, hz],
+                        [hx, hy, hz],
+                        [-hx, hy, hz],
+                    ],
+                    dtype=np.float32,
+                )
+                gf = np.array(
+                    [
+                        [0, 2, 1],
+                        [0, 3, 2],
+                        [4, 5, 6],
+                        [4, 6, 7],
+                        [0, 1, 5],
+                        [0, 5, 4],
+                        [2, 3, 7],
+                        [2, 7, 6],
+                        [1, 2, 6],
+                        [1, 6, 5],
+                        [3, 0, 4],
+                        [3, 4, 7],
+                    ],
+                    dtype=np.int32,
+                )
             elif gtype in (int(mujoco.mjtGeom.mjGEOM_CYLINDER), int(mujoco.mjtGeom.mjGEOM_CAPSULE)):
                 rad, hh = float(gsize[0]), float(gsize[1])
                 segs = 18
@@ -121,7 +145,9 @@ def extract_mujoco_dynamic_meshes(
                 tris = []
                 for i in range(segs):
                     j = (i + 1) % segs
-                    tris.extend([[i, j, segs + j], [i, segs + j, segs + i], [cb, j, i], [ct, segs + i, segs + j]])
+                    tris.extend(
+                        [[i, j, segs + j], [i, segs + j, segs + i], [cb, j, i], [ct, segs + i, segs + j]]
+                    )
                 gf = np.asarray(tris, dtype=np.int32)
             elif gtype == int(mujoco.mjtGeom.mjGEOM_SPHERE):
                 gv, gf = _uv_sphere_mesh(float(gsize[0]))
@@ -268,4 +294,6 @@ def attach_uniraster_to_mujoco(
         offset_quat_wxyz=offset_quat_wxyz,
     )
     sensor = SplitSpaceSensor(cfg=cfg, num_envs=num_envs, device=requested_device, dynamic_meshes=reg)
-    return MuJoCoSplitSpaceBridge(sensor=sensor, body_ids=body_ids, mount_body_id=mount_id, device=requested_device)
+    return MuJoCoSplitSpaceBridge(
+        sensor=sensor, body_ids=body_ids, mount_body_id=mount_id, device=requested_device
+    )

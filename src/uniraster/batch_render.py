@@ -267,14 +267,10 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         self._packed_poses = torch.empty(
             (self._num_envs, scene.num_bodies, 7), dtype=torch.float32, device=self._device
         )
-        self._zero_origins = torch.zeros(
-            (self._num_envs, 3), dtype=torch.float32, device=self._device
-        )
+        self._zero_origins = torch.zeros((self._num_envs, 3), dtype=torch.float32, device=self._device)
         self._invalid_env_ids = torch.zeros((), dtype=torch.bool, device=self._device)
 
-    def _build_sensor(
-        self, scene: RenderSceneDescription, cameras: tuple[_BoundCamera, ...]
-    ) -> None:
+    def _build_sensor(self, scene: RenderSceneDescription, cameras: tuple[_BoundCamera, ...]) -> None:
         self._drop_sensor()
         from .baker.mesh_baker import bake_capsule_from_mesh_gpu
         from .sensors.config import SplitSpaceCameraCfg
@@ -302,9 +298,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
                 np.savez_compressed(
                     capsule,
                     probes_pos_m=probes,
-                    probes_rgb_u8=np.zeros(
-                        (len(probes), 6, face_res, face_res, 3), dtype=np.uint8
-                    ),
+                    probes_rgb_u8=np.zeros((len(probes), 6, face_res, face_res, 3), dtype=np.uint8),
                     probes_rad_cm=np.full(
                         (len(probes), 6, face_res, face_res), max_far * 100.0, dtype=np.float32
                     ),
@@ -353,9 +347,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         origins = self._zero_origins if env_origins is None else env_origins
         origins_per_camera = origins.repeat_interleave(self._num_cameras, dim=0)
         camera_pos, camera_quat = self._camera_poses(cameras, pos, quat)
-        cam_deg = self._sensor.convert_rh_cam_to_cuda_deg(
-            camera_pos, camera_quat, origins_per_camera
-        )
+        cam_deg = self._sensor.convert_rh_cam_to_cuda_deg(camera_pos, camera_quat, origins_per_camera)
         packed_poses = None
         if self._sensor._has_user_dyn:
             packed_poses = self._packed_poses
@@ -398,9 +390,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
             else:
                 mount_pos = body_pos[:, camera.body_id]
                 mount_quat = body_quat[:, camera.body_id]
-                position = mount_pos + quat_rotate_wxyz(
-                    mount_quat, offset_pos.expand(self._num_envs, 3)
-                )
+                position = mount_pos + quat_rotate_wxyz(mount_quat, offset_pos.expand(self._num_envs, 3))
                 quaternion = quat_mul_wxyz(mount_quat, offset_quat)
             positions.append(position)
             quaternions.append(quaternion)
@@ -419,9 +409,7 @@ class SplitSpaceBatchRenderer(BatchRenderer):
         if not strides or strides[-1] != 1 or any(stride <= 0 for stride in strides):
             raise ValueError(f"tensor {name} must have positive strides with innermost stride 1")
         intervals = sorted(
-            (stride, stride * extent)
-            for extent, stride in zip(value.shape, strides)
-            if extent > 1
+            (stride, stride * extent) for extent, stride in zip(value.shape, strides) if extent > 1
         )
         previous_start = -1
         previous_stop = 1

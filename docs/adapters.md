@@ -52,8 +52,8 @@ sensor = SplitSpaceSensor(cfg=cfg, num_envs=4096, device="cuda:0", dynamic_meshe
 
 # Inside your RL step loop (zero CPU-GPU copies!):
 rgbd_f16 = sensor.render_from_isaac_states(
-    base_pos_w=cam_mount_pos_w,            # [4096, 3] meters, float32 CUDA
-    base_quat_wxyz=cam_mount_quat_wxyz,    # [4096, 4] (qw, qx, qy, qz), float32 CUDA
-    dynamic_link_states_w=link_poses_w,    # [4096, L, 7] meters + wxyz, float32 CUDA
+    base_pos_w=cam_mount_pos_w,  # [4096, 3] meters, float32 CUDA
+    base_quat_wxyz=cam_mount_quat_wxyz,  # [4096, 4] (qw, qx, qy, qz), float32 CUDA
+    dynamic_link_states_w=link_poses_w,  # [4096, L, 7] meters + wxyz, float32 CUDA
 )
 ```

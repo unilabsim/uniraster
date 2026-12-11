@@ -91,15 +91,36 @@ class DynamicMeshRegistry:
         name: str | None = None,
     ) -> int:
         hx, hy, hz = 0.5 * size_xyz_m[0], 0.5 * size_xyz_m[1], 0.5 * size_xyz_m[2]
-        verts = np.array([
-            [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
-            [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz],
-        ], dtype=np.float32)
-        tris = np.array([
-            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-            [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-            [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-        ], dtype=np.int32)
+        verts = np.array(
+            [
+                [-hx, -hy, -hz],
+                [hx, -hy, -hz],
+                [hx, hy, -hz],
+                [-hx, hy, -hz],
+                [-hx, -hy, hz],
+                [hx, -hy, hz],
+                [hx, hy, hz],
+                [-hx, hy, hz],
+            ],
+            dtype=np.float32,
+        )
+        tris = np.array(
+            [
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 3, 7],
+                [2, 7, 6],
+                [1, 2, 6],
+                [1, 6, 5],
+                [3, 0, 4],
+                [3, 4, 7],
+            ],
+            dtype=np.int32,
+        )
         return self.add_link_mesh(verts, tris, color_rgb=color_rgb, roughness=roughness, name=name)
 
     def add_cylinder_link(

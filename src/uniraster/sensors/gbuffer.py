@@ -113,7 +113,9 @@ class GBufferSplitSpaceSensor:
             self.tile_lists = torch.empty(
                 (self._scratch_cams * num_tiles * MAX_TILE_TRIS,), dtype=torch.int32, device=self.dev
             )
-            self.out_rgb_u8 = torch.empty((self.max_envs, self.H, self.W, 3), dtype=torch.uint8, device=self.dev)
+            self.out_rgb_u8 = torch.empty(
+                (self.max_envs, self.H, self.W, 3), dtype=torch.uint8, device=self.dev
+            )
             self.out_rgbd_f16 = torch.empty(
                 (self.max_envs, self.H, self.W, 4), dtype=torch.float16, device=self.dev
             )

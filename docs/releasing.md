@@ -17,6 +17,9 @@ git submodule update --init --recursive
 uv sync --frozen
 uv run --frozen pytest
 uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+uv run --frozen mypy src/uniraster
+uv run --frozen pyright
 uv build
 uv run --frozen twine check dist/*
 ```

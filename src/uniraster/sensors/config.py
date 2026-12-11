@@ -39,9 +39,11 @@ class SplitSpaceCameraCfg:
         offset_quat_wxyz: tuple[float, float, float, float],
         cams_per_world: int = 1,
     ) -> SplitSpaceCameraCfg:
-        hfov_deg = 2.0 * math.atan(
-            0.5 * float(horizontal_aperture) / max(float(focal_length), 1e-6)
-        ) * (180.0 / math.pi)
+        hfov_deg = (
+            2.0
+            * math.atan(0.5 * float(horizontal_aperture) / max(float(focal_length), 1e-6))
+            * (180.0 / math.pi)
+        )
         return cls(
             capsule_path=capsule_path,
             width=width,

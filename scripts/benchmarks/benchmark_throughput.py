@@ -43,7 +43,9 @@ def run_single_gpu_sweep(
 
     rows: list[dict] = []
     print(f"\n=== UniRaster SplitSpace Benchmark on {torch.cuda.get_device_name(dev)} ===")
-    print(f"{'Res':>9} | {'Envs (N*K)':>10} | {'K/World':>7} | {'Throughput (FPS)':>18} | {'Step Latency':>12} | {'Peak VRAM':>10}")
+    print(
+        f"{'Res':>9} | {'Envs (N*K)':>10} | {'K/World':>7} | {'Throughput (FPS)':>18} | {'Step Latency':>12} | {'Peak VRAM':>10}"
+    )
     print("-" * 79)
 
     for res in resolutions:
@@ -85,7 +87,7 @@ def run_single_gpu_sweep(
 
             fps = (n_cams * iters) / dt
             step_ms = (dt / iters) * 1000.0
-            vram_gib = torch.cuda.max_memory_allocated(dev) / (1024 ** 3)
+            vram_gib = torch.cuda.max_memory_allocated(dev) / (1024**3)
 
             row = {
                 "gpu": torch.cuda.get_device_name(dev),
@@ -97,7 +99,9 @@ def run_single_gpu_sweep(
                 "peak_vram_gib": round(vram_gib, 3),
             }
             rows.append(row)
-            print(f"{res:4d}x{res:<4d} | {n_cams:10d} | {cams_per_world:7d} | {fps:18,.1f} | {step_ms:9.3f} ms | {vram_gib:6.2f} GiB")
+            print(
+                f"{res:4d}x{res:<4d} | {n_cams:10d} | {cams_per_world:7d} | {fps:18,.1f} | {step_ms:9.3f} ms | {vram_gib:6.2f} GiB"
+            )
             del sensor
     return rows
 

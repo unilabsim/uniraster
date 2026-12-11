@@ -42,7 +42,9 @@ class TestUniRasterCoreCPU(unittest.TestCase):
         mut = WorldMutator()
         r1 = mut.spawn_obstacle("road_barrier", pos_m=(2.0, 0.5, 0.0))
         r2 = mut.set_door_state("room_01/door_north", mode="closed")
-        r3 = mut.mutate_furniture("room_01", "room_01/Layout_Chair/0", pose={"p": [1.0, 2.0, 0.0]}, hidden=False)
+        r3 = mut.mutate_furniture(
+            "room_01", "room_01/Layout_Chair/0", pose={"p": [1.0, 2.0, 0.0]}, hidden=False
+        )
         self.assertTrue(r1["ok"] and r2["ok"] and r3["ok"])
         self.assertEqual(len(mut.history), 3)
 

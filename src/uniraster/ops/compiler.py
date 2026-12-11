@@ -44,15 +44,17 @@ def find_nvcc() -> str | None:
     search_paths: list[Path] = []
     if cuda_home:
         search_paths.append(Path(cuda_home) / "bin" / exe_name)
-    search_paths.extend([
-        Path("/usr/local/cuda/bin/nvcc"),
-        Path("/usr/local/cuda-12.8/bin/nvcc"),
-        Path("/usr/local/cuda-12.6/bin/nvcc"),
-        Path("/usr/local/cuda-12.4/bin/nvcc"),
-        Path("/usr/local/cuda-12.2/bin/nvcc"),
-        Path("/usr/local/cuda-12.1/bin/nvcc"),
-        Path("/usr/local/cuda-11.8/bin/nvcc"),
-    ])
+    search_paths.extend(
+        [
+            Path("/usr/local/cuda/bin/nvcc"),
+            Path("/usr/local/cuda-12.8/bin/nvcc"),
+            Path("/usr/local/cuda-12.6/bin/nvcc"),
+            Path("/usr/local/cuda-12.4/bin/nvcc"),
+            Path("/usr/local/cuda-12.2/bin/nvcc"),
+            Path("/usr/local/cuda-12.1/bin/nvcc"),
+            Path("/usr/local/cuda-11.8/bin/nvcc"),
+        ]
+    )
     for p in search_paths:
         if p.exists():
             return str(p)
@@ -64,7 +66,9 @@ def _stage_local_tmp(so_file: Path, tag: str) -> Path:
     tmp_d = Path(tempfile.gettempdir())
     ext = so_file.suffix
     if tmp_d.exists() and os.access(tmp_d, os.W_OK):
-        so_hash = hashlib.md5(so_file.read_bytes()[:65536] + str(so_file.stat().st_size).encode()).hexdigest()[:8]
+        so_hash = hashlib.md5(
+            so_file.read_bytes()[:65536] + str(so_file.stat().st_size).encode()
+        ).hexdigest()[:8]
         dst = tmp_d / f"libuniraster_cuda_{tag}_{so_hash}_{os.getpid()}{ext}"
         if not dst.exists():
             shutil.copy2(so_file, dst)
@@ -170,7 +174,9 @@ def ensure_uniraster_metal_lib(force_recompile: bool = False) -> Path:
 
     compiler = shutil.which("clang++")
     if compiler is None:
-        raise RuntimeError("Could not find clang++. Install Xcode Command Line Tools to build the Metal backend.")
+        raise RuntimeError(
+            "Could not find clang++. Install Xcode Command Line Tools to build the Metal backend."
+        )
     tmp_lib = out_lib.with_name(f"{out_lib.stem}.tmp.{os.getpid()}.dylib")
     cmd = [
         compiler,
@@ -226,12 +232,14 @@ def get_runtime_diagnostics() -> dict[str, Any]:
             for idx in range(torch.cuda.device_count()):
                 cap = torch.cuda.get_device_capability(idx)
                 props = torch.cuda.get_device_properties(idx)
-                info["gpus"].append({
-                    "index": idx,
-                    "name": props.name,
-                    "sm": f"sm_{cap[0]}{cap[1]}",
-                    "vram_gib": round(props.total_memory / (1024 ** 3), 2),
-                })
+                info["gpus"].append(
+                    {
+                        "index": idx,
+                        "name": props.name,
+                        "sm": f"sm_{cap[0]}{cap[1]}",
+                        "vram_gib": round(props.total_memory / (1024**3), 2),
+                    }
+                )
     except ImportError:
         pass
     return info

@@ -28,17 +28,17 @@ from .geometry import DynamicMeshRegistry
 from .lightfield import SplitSpaceSensor
 
 
-def _np_array(value: Any, dtype: np.dtype[Any]) -> np.ndarray:
+def _np_array(value: Any, dtype: Any) -> np.ndarray:
     if isinstance(value, torch.Tensor):
         value = value.detach().to(device="cpu").contiguous().numpy()
     return np.ascontiguousarray(value, dtype=dtype)
 
 
 def _ptr(array: np.ndarray) -> ctypes.c_void_p:
-    return array.ctypes.data_as(ctypes.c_void_p)
+    return ctypes.c_void_p(array.ctypes.data)
 
 
-def _aligned_array(shape: tuple[int, ...], dtype: np.dtype[Any]) -> np.ndarray:
+def _aligned_array(shape: tuple[int, ...], dtype: Any) -> np.ndarray:
     """Allocate page-aligned, padded CPU memory suitable for a no-copy Metal buffer."""
     page = int(os.sysconf("SC_PAGE_SIZE"))
     nbytes = int(np.prod(shape)) * np.dtype(dtype).itemsize
@@ -156,7 +156,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         self.device_name = self._native.device_name
 
         self._has_user_dyn = dynamic_meshes is not None and dynamic_meshes.num_links > 0
-        reg = dynamic_meshes if self._has_user_dyn else DynamicMeshRegistry()
+        reg = dynamic_meshes if dynamic_meshes is not None else DynamicMeshRegistry()
         md = reg.build_dict()
         self.num_links = int(md["num_links"])
         self.V = int(md["num_verts"])
@@ -257,9 +257,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         expected_worlds = (n_cams + k_cams - 1) // k_cams
         poses_np = _np_array(lh_poses_gpu if has_dyn else self._dummy_lh_poses[:expected_worlds], np.float32)
         if poses_np.shape != (expected_worlds, self.num_links, 7):
-            raise ValueError(
-                f"Expected poses {(expected_worlds, self.num_links, 7)}, got {poses_np.shape}"
-            )
+            raise ValueError(f"Expected poses {(expected_worlds, self.num_links, 7)}, got {poses_np.shape}")
 
         if rgbd:
             out_np = self.out_rgbd_np[:n_cams]
@@ -271,12 +269,30 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         with self._lock:
             rc = self._native.lib.uniraster_metal_render_lightfield_batch(
                 self._native.handle,
-                _ptr(self.v_pos), _ptr(self.v_nrm), _ptr(self.v_col), _ptr(self.v_link), _ptr(self.tris),
-                _ptr(self.probes_pos), _ptr(self.probes_rgb), _ptr(self.probes_rad),
-                _ptr(poses_np), _ptr(cam_np), _ptr(out_np),
-                self.P, self.S, n_cams, self.V if has_dyn else 0, self.T if has_dyn else 0,
-                self.num_links, self.W, self.H, float(self.cfg.fov_deg), float(self.cfg.exposure_scale),
-                int(self.cfg.contact_shadow), int(rgbd), k_cams,
+                _ptr(self.v_pos),
+                _ptr(self.v_nrm),
+                _ptr(self.v_col),
+                _ptr(self.v_link),
+                _ptr(self.tris),
+                _ptr(self.probes_pos),
+                _ptr(self.probes_rgb),
+                _ptr(self.probes_rad),
+                _ptr(poses_np),
+                _ptr(cam_np),
+                _ptr(out_np),
+                self.P,
+                self.S,
+                n_cams,
+                self.V if has_dyn else 0,
+                self.T if has_dyn else 0,
+                self.num_links,
+                self.W,
+                self.H,
+                float(self.cfg.fov_deg),
+                float(self.cfg.exposure_scale),
+                int(self.cfg.contact_shadow),
+                int(rgbd),
+                k_cams,
             )
             self._native.check(rc, "lightfield render")
         return torch.from_numpy(out_np)
@@ -330,7 +346,9 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         self.H = int(self.bg_rgb.shape[1])
         self.W = int(self.bg_rgb.shape[2])
         if self.bg_depth.shape != (self.B, self.H, self.W):
-            raise ValueError(f"Expected background depth {(self.B, self.H, self.W)}, got {self.bg_depth.shape}")
+            raise ValueError(
+                f"Expected background depth {(self.B, self.H, self.W)}, got {self.bg_depth.shape}"
+            )
         self.v_pos = _np_array(md["v_pos"], np.float32)
         self.v_nrm = _np_array(md["v_nrm"], np.float32)
         self.v_col = _np_array(md["v_col"], np.float32)
@@ -366,10 +384,28 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         with self._lock:
             rc = self._native.lib.uniraster_metal_render_gbuffer_batch(
                 self._native.handle,
-                _ptr(self.v_pos), _ptr(self.v_nrm), _ptr(self.v_col), _ptr(self.v_link), _ptr(self.tris),
-                _ptr(self.bg_rgb), _ptr(self.bg_depth), _ptr(poses_np), _ptr(cam_np), _ptr(bg_idx_np), _ptr(out_np),
-                n_cams, self.B, self.V, self.T, self.num_links, self.W, self.H,
-                self.fov_deg, self.exposure_scale, int(rgbd), self.cams_per_world,
+                _ptr(self.v_pos),
+                _ptr(self.v_nrm),
+                _ptr(self.v_col),
+                _ptr(self.v_link),
+                _ptr(self.tris),
+                _ptr(self.bg_rgb),
+                _ptr(self.bg_depth),
+                _ptr(poses_np),
+                _ptr(cam_np),
+                _ptr(bg_idx_np),
+                _ptr(out_np),
+                n_cams,
+                self.B,
+                self.V,
+                self.T,
+                self.num_links,
+                self.W,
+                self.H,
+                self.fov_deg,
+                self.exposure_scale,
+                int(rgbd),
+                self.cams_per_world,
             )
             self._native.check(rc, "G-buffer render")
         return torch.from_numpy(out_np)

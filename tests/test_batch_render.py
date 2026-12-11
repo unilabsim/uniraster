@@ -80,9 +80,7 @@ def test_box_half_extents_and_multiple_geoms_share_one_body() -> None:
 def test_primitive_meshes_have_positive_triangle_areas(geom_type, size) -> None:
     vertices, triangles = primitive_mesh(geom_type, np.asarray(size), plane_extent=10.0, segments=16)
     points = vertices[triangles]
-    areas = 0.5 * np.linalg.norm(
-        np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=-1
-    )
+    areas = 0.5 * np.linalg.norm(np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]), axis=-1)
     assert np.isfinite(vertices).all()
     assert np.all(areas > 0.0)
 
@@ -93,18 +91,14 @@ def test_unisim_factory_dispatches_the_plugin(monkeypatch) -> None:
         "BATCH_RENDERER_SPECS",
         (unisim.PluginSpec("uniraster", "uniraster", "available"),),
     )
-    renderer = unisim.create_batch_renderer(
-        "uniraster", num_envs=2, num_cameras=1, width=8, height=8
-    )
+    renderer = unisim.create_batch_renderer("uniraster", num_envs=2, num_cameras=1, width=8, height=8)
     assert isinstance(renderer, SplitSpaceBatchRenderer)
     renderer.close()
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
 def test_multi_camera_opengl_and_tensor_output() -> None:
-    renderer = uniraster.create_batch_renderer(
-        num_envs=2, num_cameras=2, width=16, height=16, face_res=64
-    )
+    renderer = uniraster.create_batch_renderer(num_envs=2, num_cameras=2, width=16, height=16, face_res=64)
     scene = _box_scene()
     renderer.materialize(scene)
     renderer.bind_cameras(
@@ -132,9 +126,7 @@ def test_multi_camera_opengl_and_tensor_output() -> None:
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
 def test_tensor_hot_path_has_no_host_transfer_or_synchronization(monkeypatch) -> None:
-    renderer = uniraster.create_batch_renderer(
-        num_envs=2, num_cameras=1, width=16, height=16, face_res=64
-    )
+    renderer = uniraster.create_batch_renderer(num_envs=2, num_cameras=1, width=16, height=16, face_res=64)
     scene = _box_scene()
     renderer.materialize(scene)
     renderer.bind_pose_layout(scene.body_names)
@@ -167,9 +159,7 @@ def test_tensor_hot_path_has_no_host_transfer_or_synchronization(monkeypatch) ->
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
 def test_invalid_tensor_env_ids_are_deferred_without_readback(monkeypatch) -> None:
-    renderer = uniraster.create_batch_renderer(
-        num_envs=2, num_cameras=1, width=16, height=16, face_res=64
-    )
+    renderer = uniraster.create_batch_renderer(num_envs=2, num_cameras=1, width=16, height=16, face_res=64)
     scene = _box_scene()
     renderer.materialize(scene)
     renderer.bind_pose_layout(scene.body_names)

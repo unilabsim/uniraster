@@ -86,10 +86,13 @@ def make_scene(name: str, frames: int, width: int, height: int) -> dict[str, Any
 
         def control(t: float) -> None:
             for arm, phase in ((0, 0.0), (6, math.pi)):
-                data.ctrl[arm:arm + 6] = (
-                    0.42 * math.sin(0.9 * t + phase), 0.62 * math.sin(1.1 * t + phase),
-                    0.82 * math.sin(1.35 * t + 0.4 + phase), 1.1 * math.sin(1.6 * t + phase),
-                    0.04 * math.sin(2.0 * t + phase), -0.04 * math.sin(2.0 * t + phase),
+                data.ctrl[arm : arm + 6] = (
+                    0.42 * math.sin(0.9 * t + phase),
+                    0.62 * math.sin(1.1 * t + phase),
+                    0.82 * math.sin(1.35 * t + 0.4 + phase),
+                    1.1 * math.sin(1.6 * t + phase),
+                    0.04 * math.sin(2.0 * t + phase),
+                    -0.04 * math.sin(2.0 * t + phase),
                 )
 
         advance(model, data, control)
@@ -113,11 +116,12 @@ def make_scene(name: str, frames: int, width: int, height: int) -> dict[str, Any
             for robot in range(3):
                 speed = 5.0 + 0.8 * math.sin(0.8 * t + robot)
                 turn = 1.25 * math.sin(0.65 * t + robot * 1.8)
-                data.ctrl[2 * robot:2 * robot + 2] = (speed + turn, speed - turn)
+                data.ctrl[2 * robot : 2 * robot + 2] = (speed + turn, speed - turn)
 
         advance(model, data, control)
-        chassis_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"robot_{i}_chassis")
-                       for i in range(3)]
+        chassis_ids = [
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"robot_{i}_chassis") for i in range(3)
+        ]
         center = data.xpos[chassis_ids].mean(axis=0)
         eye, quat = camera([2.8, -2.8, 3.0], center + [0, 0, 0.10])
         probes = np.asarray([[2.8, -2.8, 3.0]], dtype=np.float32)
@@ -129,7 +133,7 @@ def make_scene(name: str, frames: int, width: int, height: int) -> dict[str, Any
             body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"falling_{i}")
             joint_id = int(model.body_jntadr[body_id])
             dof = int(model.jnt_dofadr[joint_id])
-            data.qvel[dof:dof + 6] = (0.10 * math.sin(i), 0.08 * math.cos(i), 0, 0.35, 0.25, 0.20)
+            data.qvel[dof : dof + 6] = (0.10 * math.sin(i), 0.08 * math.cos(i), 0, 0.35, 0.25, 0.20)
         mujoco.mj_forward(model, data)
         advance(model, data, lambda _t: None)
         eye, quat = camera(chain_eye(3.0), [0, 0, 0.62])
@@ -165,8 +169,14 @@ def make_scene(name: str, frames: int, width: int, height: int) -> dict[str, Any
 
 def make_runner(spec: dict[str, Any], envs: int, width: int, height: int) -> PureRunner:
     bridge = attach_uniraster_to_mujoco(
-        spec["model"], spec["capsule"], num_envs=envs, width=width, height=height,
-        fov_deg=spec["fov"], offset_pos=(0, 0, 0), device="metal",
+        spec["model"],
+        spec["capsule"],
+        num_envs=envs,
+        width=width,
+        height=height,
+        fov_deg=spec["fov"],
+        offset_pos=(0, 0, 0),
+        device="metal",
     )
     sensor = bridge.sensor
     data = spec["data"]
@@ -182,12 +192,30 @@ def make_runner(spec: dict[str, Any], envs: int, width: int, height: int) -> Pur
     native = sensor._native
     args = (
         native.handle,
-        _ptr(sensor.v_pos), _ptr(sensor.v_nrm), _ptr(sensor.v_col), _ptr(sensor.v_link), _ptr(sensor.tris),
-        _ptr(sensor.probes_pos), _ptr(sensor.probes_rgb), _ptr(sensor.probes_rad),
-        _ptr(poses), _ptr(cams), _ptr(sensor.out_rgbd_np),
-        sensor.P, sensor.S, envs, sensor.V, sensor.T, sensor.num_links, width, height,
-        float(sensor.cfg.fov_deg), float(sensor.cfg.exposure_scale),
-        int(sensor.cfg.contact_shadow), 1, 1,
+        _ptr(sensor.v_pos),
+        _ptr(sensor.v_nrm),
+        _ptr(sensor.v_col),
+        _ptr(sensor.v_link),
+        _ptr(sensor.tris),
+        _ptr(sensor.probes_pos),
+        _ptr(sensor.probes_rgb),
+        _ptr(sensor.probes_rad),
+        _ptr(poses),
+        _ptr(cams),
+        _ptr(sensor.out_rgbd_np),
+        sensor.P,
+        sensor.S,
+        envs,
+        sensor.V,
+        sensor.T,
+        sensor.num_links,
+        width,
+        height,
+        float(sensor.cfg.fov_deg),
+        float(sensor.cfg.exposure_scale),
+        int(sensor.cfg.contact_shadow),
+        1,
+        1,
     )
 
     def render() -> float:
@@ -198,8 +226,15 @@ def make_runner(spec: dict[str, Any], envs: int, width: int, height: int) -> Pur
     return PureRunner(render, bridge.close, sensor.out_rgbd_np)
 
 
-def measure(spec: dict[str, Any], envs: int, width: int, height: int,
-            warmup: int, iterations: int, memory: dict[str, int]) -> dict[str, Any]:
+def measure(
+    spec: dict[str, Any],
+    envs: int,
+    width: int,
+    height: int,
+    warmup: int,
+    iterations: int,
+    memory: dict[str, int],
+) -> dict[str, Any]:
     runner = make_runner(spec, envs, width, height)
     try:
         for _ in range(warmup):
@@ -246,12 +281,21 @@ def measure(spec: dict[str, Any], envs: int, width: int, height: int,
         runner.close()
 
 
-def save_results(rows: list[dict[str, Any]], skipped: list[dict[str, Any]],
-                 environment: dict[str, Any]) -> None:
+def save_results(
+    rows: list[dict[str, Any]], skipped: list[dict[str, Any]], environment: dict[str, Any]
+) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "pure_render.json").write_text(json.dumps({
-        "environment": environment, "results": rows, "skipped": skipped,
-    }, indent=2), encoding="utf-8")
+    (OUT_DIR / "pure_render.json").write_text(
+        json.dumps(
+            {
+                "environment": environment,
+                "results": rows,
+                "skipped": skipped,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     fields = [key for key in rows[0] if key not in ("samples_ms", "memory")]
     fields += ["estimated_host_mib", "estimated_metal_mib", "estimated_total_with_margin_mib"]
     with (OUT_DIR / "pure_render.csv").open("w", newline="", encoding="utf-8") as handle:
@@ -259,11 +303,13 @@ def save_results(rows: list[dict[str, Any]], skipped: list[dict[str, Any]],
         writer.writeheader()
         for row in rows:
             flat = {key: row[key] for key in fields if key in row}
-            flat.update({
-                "estimated_host_mib": row["memory"]["host_bytes"] / MIB,
-                "estimated_metal_mib": row["memory"]["metal_bytes"] / MIB,
-                "estimated_total_with_margin_mib": row["memory"]["with_25pct_margin_bytes"] / MIB,
-            })
+            flat.update(
+                {
+                    "estimated_host_mib": row["memory"]["host_bytes"] / MIB,
+                    "estimated_metal_mib": row["memory"]["metal_bytes"] / MIB,
+                    "estimated_total_with_margin_mib": row["memory"]["with_25pct_margin_bytes"] / MIB,
+                }
+            )
             writer.writerow(flat)
 
     batches = sorted({int(row["envs"]) for row in rows})
@@ -347,7 +393,8 @@ def main() -> None:
     }
     print(
         f"{device} | physical={physical / GIB:.1f} GiB | Metal recommended={recommended / GIB:.1f} GiB | "
-        f"preflight budget={budget / GIB:.1f} GiB", flush=True,
+        f"preflight budget={budget / GIB:.1f} GiB",
+        flush=True,
     )
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
@@ -355,17 +402,27 @@ def main() -> None:
         spec = make_scene(scene, args.frames, args.width, args.height)
         print(
             f"[{scene}] vertices={spec['vertices']} triangles={spec['triangles']} links={spec['links']} "
-            f"probes={spec['probes']}x{spec['face_size']}", flush=True,
+            f"probes={spec['probes']}x{spec['face_size']}",
+            flush=True,
         )
         for envs in args.batches:
             memory = estimate_memory(
-                "lightfield", envs, args.width, args.height, spec["vertices"], spec["triangles"],
-                spec["links"], spec["probes"], spec["face_size"],
+                "lightfield",
+                envs,
+                args.width,
+                args.height,
+                spec["vertices"],
+                spec["triangles"],
+                spec["links"],
+                spec["probes"],
+                spec["face_size"],
             )
             estimate = memory["with_25pct_margin_bytes"]
             if estimate > budget:
                 reason = {
-                    "scene": scene, "envs": envs, "memory": memory,
+                    "scene": scene,
+                    "envs": envs,
+                    "memory": memory,
                     "reason": f"Estimated {estimate / MIB:.1f} MiB exceeds {budget / MIB:.1f} MiB preflight budget",
                 }
                 skipped.append(reason)
@@ -381,7 +438,8 @@ def main() -> None:
             print(
                 f"{scene:10s} batch={envs:4d} | GPU mean={row['gpu_mean_ms']:9.3f} ms | "
                 f"P95={row['gpu_p95_ms']:9.3f} ms | {row['camera_fps_mean']:10.1f} camera FPS | "
-                f"estimated={estimate / GIB:6.2f} GiB", flush=True,
+                f"estimated={estimate / GIB:6.2f} GiB",
+                flush=True,
             )
     if not rows:
         raise ValueError("No benchmark configurations selected")

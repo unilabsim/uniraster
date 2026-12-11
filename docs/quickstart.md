@@ -42,8 +42,10 @@ cam_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]], device="cuda:0").expand(4096, 4)
 link_poses = torch.zeros((4096, 2, 7), device="cuda:0")
 link_poses[:, :, 3] = 1.0  # unit quaternion (qw = 1)
 
-rgbd_f16 = sensor.render_from_isaac_states(cam_pos, cam_quat, dynamic_link_states_w=link_poses)  # [4096, 128, 128, 4]
-clearance_m = sensor.query_esdf_clearance_m(cam_pos)                                              # distance to the nearest obstacle
+rgbd_f16 = sensor.render_from_isaac_states(
+    cam_pos, cam_quat, dynamic_link_states_w=link_poses
+)  # [4096, 128, 128, 4]
+clearance_m = sensor.query_esdf_clearance_m(cam_pos)  # distance to the nearest obstacle
 ```
 
 The same steps, plus a throughput sweep from 64 to 4,096 worlds, are in [`scripts/examples/quickstart.py`](../scripts/examples/quickstart.py):

@@ -32,7 +32,9 @@ def main() -> None:
     cap_path = Path(tempfile.gettempdir()) / "uniraster_demo_arena.npz"
     t0 = time.perf_counter()
     build_demo_arena_capsule(cap_path, device=dev)
-    print(f"[1/3] Baked 360-deg RGB-D + 3D-ESDF Scene Capsule in {time.perf_counter() - t0:.2f}s -> {cap_path}")
+    print(
+        f"[1/3] Baked 360-deg RGB-D + 3D-ESDF Scene Capsule in {time.perf_counter() - t0:.2f}s -> {cap_path}"
+    )
 
     dyn_reg = DynamicMeshRegistry()
     dyn_reg.add_box_link((0.36, 0.36, 0.36), color_rgb=(0.95, 0.48, 0.12), name="target_cube")
@@ -47,14 +49,20 @@ def main() -> None:
     )
 
     cam4 = SplitSpaceSensor(cfg, num_envs=4, device=dev, dynamic_meshes=dyn_reg)
-    base_pos = torch.tensor([
-        [-1.2,  0.0, 0.38],
-        [-0.5,  1.2, 0.42],
-        [ 0.2, -0.8, 0.38],
-        [-1.0,  2.6, 0.55],
-    ], dtype=torch.float32, device=dev)
+    base_pos = torch.tensor(
+        [
+            [-1.2, 0.0, 0.38],
+            [-0.5, 1.2, 0.42],
+            [0.2, -0.8, 0.38],
+            [-1.0, 2.6, 0.55],
+        ],
+        dtype=torch.float32,
+        device=dev,
+    )
     yaws = torch.tensor([0.0, -0.35, 0.30, 0.15], dtype=torch.float32, device=dev)
-    base_quat = torch.stack([torch.cos(0.5 * yaws), torch.zeros_like(yaws), torch.zeros_like(yaws), torch.sin(0.5 * yaws)], dim=-1)
+    base_quat = torch.stack(
+        [torch.cos(0.5 * yaws), torch.zeros_like(yaws), torch.zeros_like(yaws), torch.sin(0.5 * yaws)], dim=-1
+    )
 
     dyn_states = torch.zeros((4, 2, 7), dtype=torch.float32, device=dev)
     dyn_states[:, 0, :3] = torch.tensor([1.1, 0.2, 0.18], device=dev)
@@ -64,7 +72,9 @@ def main() -> None:
 
     rgbd = cam4.render_from_isaac_states(base_pos, base_quat, dynamic_link_states_w=dyn_states)
     clr_m = cam4.query_esdf_clearance_m(base_pos)
-    print(f"[2/3] Rendered RGB-D tensor: shape={tuple(rgbd.shape)}, dtype={rgbd.dtype}, ESDF={clr_m.cpu().numpy().round(2)}m")
+    print(
+        f"[2/3] Rendered RGB-D tensor: shape={tuple(rgbd.shape)}, dtype={rgbd.dtype}, ESDF={clr_m.cpu().numpy().round(2)}m"
+    )
 
     print("[3/3] Single-GPU Pure-CUDA SplitSpace Throughput Sweep (128x128 RGB-D):")
     for n_envs in (64, 256, 1024, 4096):
@@ -83,7 +93,7 @@ def main() -> None:
             cam.render_from_isaac_states(p, q, dynamic_link_states_w=ds)
         torch.cuda.synchronize(dev)
         fps = (n_envs * iters) / (time.perf_counter() - t_b)
-        vram_gib = torch.cuda.max_memory_allocated(dev) / (1024 ** 3)
+        vram_gib = torch.cuda.max_memory_allocated(dev) / (1024**3)
         print(f"      num_envs={n_envs:4d} -> {fps:10,.1f} FPS/GPU  (Peak VRAM: {vram_gib:.2f} GiB)")
 
 

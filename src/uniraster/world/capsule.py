@@ -46,7 +46,9 @@ class SceneCapsule:
         self.probes_rgb_u8 = np.asarray(probes_rgb_u8, dtype=np.uint8)
         self.probes_rad_cm = np.asarray(probes_rad_cm, dtype=np.float32)
         self.esdf_m = np.asarray(esdf_m, dtype=np.float32) if esdf_m is not None else None
-        self.esdf_bounds_m = np.asarray(esdf_bounds_m, dtype=np.float32).reshape(6) if esdf_bounds_m is not None else None
+        self.esdf_bounds_m = (
+            np.asarray(esdf_bounds_m, dtype=np.float32).reshape(6) if esdf_bounds_m is not None else None
+        )
         self.source_path = str(source_path) if source_path is not None else "<in-memory>"
         self.validate()
 
@@ -54,13 +56,22 @@ class SceneCapsule:
         p_cnt = len(self.probes_pos_m)
         if p_cnt < 1:
             raise ValueError("SceneCapsule requires at least P >= 1 spherical probe.")
-        if self.probes_rgb_u8.ndim != 5 or self.probes_rgb_u8.shape[0] != p_cnt or self.probes_rgb_u8.shape[1] != 6 or self.probes_rgb_u8.shape[4] != 3:
-            raise ValueError(f"Invalid probes_rgb_u8 shape {self.probes_rgb_u8.shape}; expected (P, 6, S, S, 3).")
+        if (
+            self.probes_rgb_u8.ndim != 5
+            or self.probes_rgb_u8.shape[0] != p_cnt
+            or self.probes_rgb_u8.shape[1] != 6
+            or self.probes_rgb_u8.shape[4] != 3
+        ):
+            raise ValueError(
+                f"Invalid probes_rgb_u8 shape {self.probes_rgb_u8.shape}; expected (P, 6, S, S, 3)."
+            )
         s_res = self.probes_rgb_u8.shape[2]
         if self.probes_rgb_u8.shape[3] != s_res:
             raise ValueError("Cubemap faces must be square (S x S).")
         if self.probes_rad_cm.shape != (p_cnt, 6, s_res, s_res):
-            raise ValueError(f"Invalid probes_rad_cm shape {self.probes_rad_cm.shape}; expected {(p_cnt, 6, s_res, s_res)}.")
+            raise ValueError(
+                f"Invalid probes_rad_cm shape {self.probes_rad_cm.shape}; expected {(p_cnt, 6, s_res, s_res)}."
+            )
         if (self.esdf_m is None) != (self.esdf_bounds_m is None):
             raise ValueError("esdf_m and esdf_bounds_m must either both be present or both be None.")
 
@@ -114,6 +125,8 @@ class SceneCapsule:
             face_res=int(self.probes_rgb_u8.shape[2]),
             has_esdf=self.esdf_m is not None,
             esdf_shape=tuple(self.esdf_m.shape) if self.esdf_m is not None else None,
-            esdf_bounds_m=[round(float(x), 3) for x in self.esdf_bounds_m] if self.esdf_bounds_m is not None else None,
-            vram_footprint_mib=round(nbytes / (1024 ** 2), 2),
+            esdf_bounds_m=[round(float(x), 3) for x in self.esdf_bounds_m]
+            if self.esdf_bounds_m is not None
+            else None,
+            vram_footprint_mib=round(nbytes / (1024**2), 2),
         )

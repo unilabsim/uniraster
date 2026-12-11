@@ -24,9 +24,7 @@ sys.path.insert(0, str(ROOT))
 def make_capsule(path: Path, depth_cm: float = 500.0) -> Path:
     uniraster.SceneCapsule(
         probes_pos_m=np.zeros((1, 3), dtype=np.float32),
-        probes_rgb_u8=np.tile(
-            np.array([64, 128, 192], dtype=np.uint8), (1, 6, 4, 4, 1)
-        ),
+        probes_rgb_u8=np.tile(np.array([64, 128, 192], dtype=np.uint8), (1, 6, 4, 4, 1)),
         probes_rad_cm=np.full((1, 6, 4, 4), depth_cm, dtype=np.float32),
     ).save(path)
     return path
@@ -103,10 +101,13 @@ class TestMetalSplitSpace(unittest.TestCase):
         sensor = uniraster.GBufferSplitSpaceSensor(reg, bg_rgb, bg_depth, max_envs=2, device="metal")
         self.assertIsInstance(sensor, uniraster.MetalGBufferSplitSpaceSensor)
         cams = np.zeros((2, 6), dtype=np.float32)
-        poses = np.array([
-            [[200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-            [[400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-        ], dtype=np.float32)
+        poses = np.array(
+            [
+                [[200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
+                [[400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
+            ],
+            dtype=np.float32,
+        )
         frame = sensor.render(poses, cams, bg_indices_gpu=np.array([1, 0], dtype=np.int32))
         self.assertAlmostEqual(float(frame[0, 16, 16, 3]), 1.9, delta=0.02)
         self.assertAlmostEqual(float(frame[1, 16, 16, 3]), 3.9, delta=0.02)

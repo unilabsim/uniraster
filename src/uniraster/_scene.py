@@ -121,7 +121,9 @@ def primitive_mesh(
         return vertices * radii.astype(np.float32), triangles
     if geom_type == GeomType.CYLINDER:
         radius, half_height = max(float(size[0]), 1e-9), max(float(size[1]), 1e-9)
-        profile = np.array([[0.0, -half_height], [radius, -half_height], [radius, half_height], [0.0, half_height]])
+        profile = np.array(
+            [[0.0, -half_height], [radius, -half_height], [radius, half_height], [0.0, half_height]]
+        )
         return _lathe(profile, segments)
     if geom_type == GeomType.CAPSULE:
         radius, half_height = max(float(size[0]), 1e-9), max(float(size[1]), 1e-9)
@@ -162,8 +164,7 @@ def convert_scene(
                 geom_type, scene.geom_sizes[geom_index], plane_extent=plane_extent
             )
         vertices = (
-            rotate_vector(scene.geom_local_quat[geom_index], vertices)
-            + scene.geom_local_pos[geom_index]
+            rotate_vector(scene.geom_local_quat[geom_index], vertices) + scene.geom_local_pos[geom_index]
         ).astype(np.float32)
         body_id = int(scene.geom_body_ids[geom_index])
         if body_id < 0:

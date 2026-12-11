@@ -57,7 +57,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "build_demo_arena_capsule": (".baker.mesh_baker", "build_demo_arena_capsule"),
 }
 
-__all__ = ["__version__", *_LAZY_EXPORTS.keys()]
+__all__: list[str] = ["__version__", *_LAZY_EXPORTS.keys()]
 
 
 def __getattr__(name: str) -> Any:

@@ -32,17 +32,39 @@ def _procedural_obstacle_mesh_m(kind: str) -> tuple[np.ndarray, np.ndarray]:
     def add_box(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float) -> None:
         nonlocal v_off
         hx, hy, hz = 0.5 * sx, 0.5 * sy, 0.5 * sz
-        bv = np.array([
-            [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
-            [cx + hx, cy + hy, cz - hz], [cx - hx, cy + hy, cz - hz],
-            [cx - hx, cy - hy, cz + hz], [cx + hx, cy - hy, cz + hz],
-            [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz],
-        ], dtype=np.float32)
-        bt = np.array([
-            [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-            [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-            [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-        ], dtype=np.int32) + v_off
+        bv = np.array(
+            [
+                [cx - hx, cy - hy, cz - hz],
+                [cx + hx, cy - hy, cz - hz],
+                [cx + hx, cy + hy, cz - hz],
+                [cx - hx, cy + hy, cz - hz],
+                [cx - hx, cy - hy, cz + hz],
+                [cx + hx, cy - hy, cz + hz],
+                [cx + hx, cy + hy, cz + hz],
+                [cx - hx, cy + hy, cz + hz],
+            ],
+            dtype=np.float32,
+        )
+        bt = (
+            np.array(
+                [
+                    [0, 2, 1],
+                    [0, 3, 2],
+                    [4, 5, 6],
+                    [4, 6, 7],
+                    [0, 1, 5],
+                    [0, 5, 4],
+                    [2, 3, 7],
+                    [2, 7, 6],
+                    [1, 2, 6],
+                    [1, 6, 5],
+                    [3, 0, 4],
+                    [3, 4, 7],
+                ],
+                dtype=np.int32,
+            )
+            + v_off
+        )
         verts_list.append(bv)
         tris_list.append(bt)
         v_off += 8
@@ -136,9 +158,11 @@ class WorldMutator:
         p_m = _vec(pos_m, 3)
         q_w = _vec(quat_wxyz, 4)
         sc = _vec(scale, 3)
-        col = _vec(color_rgb if color_rgb is not None else DEFAULT_OBSTACLE_COLORS.get(kind, (0.6, 0.6, 0.6)), 3)
+        col = _vec(
+            color_rgb if color_rgb is not None else DEFAULT_OBSTACLE_COLORS.get(kind, (0.6, 0.6, 0.6)), 3
+        )
 
-        rec = {
+        rec: dict[str, Any] = {
             "id": f"obstacle_{len(self._spawned_obstacles)}",
             "kind": kind,
             "pos_m": p_m,

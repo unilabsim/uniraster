@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ctypes
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -46,7 +47,7 @@ class SplitSpaceSensor:
         num_envs: int,
         device: str | torch.device = "cuda:0",
         dynamic_meshes: DynamicMeshRegistry | None = None,
-        shared_scene_tensors: dict[str, torch.Tensor] | None = None,
+        shared_scene_tensors: dict[str, Any] | None = None,
     ) -> SplitSpaceSensor:
         if cls is SplitSpaceSensor and str(device).lower().startswith("metal"):
             from .metal import MetalSplitSpaceSensor
@@ -60,7 +61,7 @@ class SplitSpaceSensor:
         num_envs: int,
         device: str | torch.device = "cuda:0",
         dynamic_meshes: DynamicMeshRegistry | None = None,
-        shared_scene_tensors: dict[str, torch.Tensor] | None = None,
+        shared_scene_tensors: dict[str, Any] | None = None,
     ) -> None:
         self.cfg = cfg
         self.num_envs = int(num_envs)
@@ -80,14 +81,18 @@ class SplitSpaceSensor:
         )
         self._fn.restype = ctypes.c_int
         self.lib.uniraster_cuda_create_rgb_texture.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint64),
         ]
         self.lib.uniraster_cuda_create_rgb_texture.restype = ctypes.c_int
         self.lib.uniraster_cuda_destroy_rgb_texture.argtypes = [ctypes.c_uint64]
         self.lib.uniraster_cuda_destroy_rgb_texture.restype = ctypes.c_int
 
         self._has_user_dyn = dynamic_meshes is not None and dynamic_meshes.num_links > 0
-        reg = dynamic_meshes if self._has_user_dyn else DynamicMeshRegistry()
+        reg = dynamic_meshes if dynamic_meshes is not None else DynamicMeshRegistry()
         md = reg.build_dict()
 
         self.num_links = int(md["num_links"])
@@ -114,9 +119,7 @@ class SplitSpaceSensor:
                     p_pos_cm = cap["probes_pos_cm"].astype(np.float32)
                 else:
                     pm = cap["probes_pos_m"].astype(np.float32)
-                    p_pos_cm = np.stack(
-                        [pm[:, 0] * 100.0, -pm[:, 1] * 100.0, pm[:, 2] * 100.0], axis=-1
-                    )
+                    p_pos_cm = np.stack([pm[:, 0] * 100.0, -pm[:, 1] * 100.0, pm[:, 2] * 100.0], axis=-1)
                 p_rgb = cap["probes_rgb_u8"].astype(np.uint8)
                 p_rad_cm = (
                     cap["probes_rad_cm"].astype(np.float32)
@@ -142,7 +145,9 @@ class SplitSpaceSensor:
 
             self.P = int(self.probes_pos.shape[0])
             self.S = int(self.probes_rgb.shape[2])
-            owner = shared_scene_tensors.get("rgb_texture_owner") if shared_scene_tensors is not None else None
+            owner: _CudaRgbTexture | None = (
+                shared_scene_tensors.get("rgb_texture_owner") if shared_scene_tensors is not None else None
+            )
             if owner is None:
                 rgba = torch.empty((*self.probes_rgb.shape[:-1], 4), dtype=torch.uint8, device=self.dev)
                 rgba[..., :3] = self.probes_rgb
@@ -271,14 +276,17 @@ class SplitSpaceSensor:
         yaw_deg = torch.atan2(fy, fx) * rad2deg
         roll_deg = torch.atan2(-rz, uz) * rad2deg
 
-        return torch.stack([
-            cam_pos_m[:, 0] * 100.0,
-            -cam_pos_m[:, 1] * 100.0,
-            cam_pos_m[:, 2] * 100.0,
-            pitch_deg,
-            yaw_deg,
-            roll_deg,
-        ], dim=-1).contiguous()
+        return torch.stack(
+            [
+                cam_pos_m[:, 0] * 100.0,
+                -cam_pos_m[:, 1] * 100.0,
+                cam_pos_m[:, 2] * 100.0,
+                pitch_deg,
+                yaw_deg,
+                roll_deg,
+            ],
+            dim=-1,
+        ).contiguous()
 
     @staticmethod
     def convert_rh_links_to_cuda(
@@ -291,15 +299,18 @@ class SplitSpaceSensor:
             pos_m = pos_m - env_origins.unsqueeze(1)
         q_wxyz = F.normalize(link_states_w[:, :, 3:7], dim=-1)
         qw, qx, qy, qz = q_wxyz[..., 0], q_wxyz[..., 1], q_wxyz[..., 2], q_wxyz[..., 3]
-        return torch.stack([
-            pos_m[..., 0] * 100.0,
-            -pos_m[..., 1] * 100.0,
-            pos_m[..., 2] * 100.0,
-            -qx,
-            qy,
-            -qz,
-            qw,
-        ], dim=-1).contiguous()
+        return torch.stack(
+            [
+                pos_m[..., 0] * 100.0,
+                -pos_m[..., 1] * 100.0,
+                pos_m[..., 2] * 100.0,
+                -qx,
+                qy,
+                -qz,
+                qw,
+            ],
+            dim=-1,
+        ).contiguous()
 
     def render_raw_cuda(
         self,
@@ -312,11 +323,13 @@ class SplitSpaceSensor:
         n_cams = int(cam_deg_gpu.shape[0])
         assert n_cams <= self.num_envs, f"Requested n_cams={n_cams} > max_envs={self.num_envs}"
         k_cams = int(cams_per_world if cams_per_world is not None else self.cams_per_world)
-        has_dyn = self._has_user_dyn and lh_poses_gpu is not None
-        if has_dyn:
+        poses_buf: torch.Tensor
+        if lh_poses_gpu is not None and self._has_user_dyn:
+            has_dyn = True
             poses_buf = lh_poses_gpu.contiguous()
             v_cnt, t_cnt = self.V, self.T
         else:
+            has_dyn = False
             poses_buf = self._dummy_lh_poses
             v_cnt, t_cnt = 0, 0
 
@@ -329,6 +342,13 @@ class SplitSpaceSensor:
                 )
             out_buf = self.out_rgb_u8[:n_cams]
 
+        assert (
+            self.v_pos is not None
+            and self.v_nrm is not None
+            and self.v_col is not None
+            and self.v_link is not None
+            and self.tris is not None
+        ), "Static mesh tensors must be initialized before rendering"
         cam_ctg = cam_deg_gpu.contiguous()
         stream = torch.cuda.current_stream(self.dev).cuda_stream
         step = (
@@ -339,14 +359,36 @@ class SplitSpaceSensor:
 
         if n_cams <= step:
             err = self._fn(
-                self.v_pos.data_ptr(), self.v_nrm.data_ptr(), self.v_col.data_ptr(),
-                self.v_link.data_ptr(), self.tris.data_ptr(), self.probes_pos.data_ptr(),
-                self.probes_rgb.data_ptr(), self.probes_rad.data_ptr(), self._rgb_texture, poses_buf.data_ptr(),
-                cam_ctg.data_ptr(), self.cam_scratch.data_ptr(), self.pv_scratch.data_ptr(),
-                self.tile_counts.data_ptr(), self.tile_lists.data_ptr(), out_buf.data_ptr(),
-                self.P, self.S, n_cams, v_cnt, t_cnt, self.num_links, self.W, self.H,
-                float(self.cfg.fov_deg), float(self.cfg.exposure_scale),
-                1 if self.cfg.contact_shadow else 0, 1 if rgbd else 0, k_cams, stream,
+                self.v_pos.data_ptr(),
+                self.v_nrm.data_ptr(),
+                self.v_col.data_ptr(),
+                self.v_link.data_ptr(),
+                self.tris.data_ptr(),
+                self.probes_pos.data_ptr(),
+                self.probes_rgb.data_ptr(),
+                self.probes_rad.data_ptr(),
+                self._rgb_texture,
+                poses_buf.data_ptr(),
+                cam_ctg.data_ptr(),
+                self.cam_scratch.data_ptr(),
+                self.pv_scratch.data_ptr(),
+                self.tile_counts.data_ptr(),
+                self.tile_lists.data_ptr(),
+                out_buf.data_ptr(),
+                self.P,
+                self.S,
+                n_cams,
+                v_cnt,
+                t_cnt,
+                self.num_links,
+                self.W,
+                self.H,
+                float(self.cfg.fov_deg),
+                float(self.cfg.exposure_scale),
+                1 if self.cfg.contact_shadow else 0,
+                1 if rgbd else 0,
+                k_cams,
+                stream,
             )
             if err != 0:
                 raise RuntimeError(f"UniRaster SplitSpace CUDA kernel failed with cudaError_t={err}")
@@ -357,14 +399,36 @@ class SplitSpaceSensor:
             chunk_n = e - s
             poses_chunk = poses_buf[s // k_cams : (e + k_cams - 1) // k_cams] if has_dyn else poses_buf
             err = self._fn(
-                self.v_pos.data_ptr(), self.v_nrm.data_ptr(), self.v_col.data_ptr(),
-                self.v_link.data_ptr(), self.tris.data_ptr(), self.probes_pos.data_ptr(),
-                self.probes_rgb.data_ptr(), self.probes_rad.data_ptr(), self._rgb_texture, poses_chunk.data_ptr(),
-                cam_ctg[s:e].data_ptr(), self.cam_scratch.data_ptr(), self.pv_scratch.data_ptr(),
-                self.tile_counts.data_ptr(), self.tile_lists.data_ptr(), out_buf[s:e].data_ptr(),
-                self.P, self.S, chunk_n, v_cnt, t_cnt, self.num_links, self.W, self.H,
-                float(self.cfg.fov_deg), float(self.cfg.exposure_scale),
-                1 if self.cfg.contact_shadow else 0, 1 if rgbd else 0, k_cams, stream,
+                self.v_pos.data_ptr(),
+                self.v_nrm.data_ptr(),
+                self.v_col.data_ptr(),
+                self.v_link.data_ptr(),
+                self.tris.data_ptr(),
+                self.probes_pos.data_ptr(),
+                self.probes_rgb.data_ptr(),
+                self.probes_rad.data_ptr(),
+                self._rgb_texture,
+                poses_chunk.data_ptr(),
+                cam_ctg[s:e].data_ptr(),
+                self.cam_scratch.data_ptr(),
+                self.pv_scratch.data_ptr(),
+                self.tile_counts.data_ptr(),
+                self.tile_lists.data_ptr(),
+                out_buf[s:e].data_ptr(),
+                self.P,
+                self.S,
+                chunk_n,
+                v_cnt,
+                t_cnt,
+                self.num_links,
+                self.W,
+                self.H,
+                float(self.cfg.fov_deg),
+                float(self.cfg.exposure_scale),
+                1 if self.cfg.contact_shadow else 0,
+                1 if rgbd else 0,
+                k_cams,
+                stream,
             )
             if err != 0:
                 raise RuntimeError(f"UniRaster SplitSpace CUDA kernel failed with cudaError_t={err}")
@@ -389,9 +453,13 @@ class SplitSpaceSensor:
             k_cams = int(cams_per_world if cams_per_world is not None else self.cams_per_world)
             if w_origins is not None and w_origins.shape[0] != dynamic_link_states_w.shape[0] and k_cams > 1:
                 w_origins = w_origins[::k_cams]
-            lh_poses = self.convert_rh_links_to_cuda(dynamic_link_states_w[:, : self.num_links, :7], w_origins)
+            lh_poses = self.convert_rh_links_to_cuda(
+                dynamic_link_states_w[:, : self.num_links, :7], w_origins
+            )
 
-        out_buf = self.render_raw_cuda(cam_deg, lh_poses_gpu=lh_poses, rgbd=True, cams_per_world=cams_per_world)
+        out_buf = self.render_raw_cuda(
+            cam_deg, lh_poses_gpu=lh_poses, rgbd=True, cams_per_world=cams_per_world
+        )
         rgb = out_buf[..., :3]
         depth = out_buf[..., 3:4].clamp(0.0, float(self.cfg.max_depth_m))
         self.data.output = {"rgb": rgb, "distance_to_image_plane": depth, "rgbd": out_buf}

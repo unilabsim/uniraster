@@ -39,7 +39,11 @@ from uniraster.sensors import DynamicMeshRegistry, SplitSpaceCameraCfg
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "outputs" / "metal_benchmark"
 MODES = ("lightfield", "gbuffer", "mujoco")
-LABELS = {"lightfield": "Standalone light-field", "gbuffer": "Standalone G-buffer", "mujoco": "MuJoCo CPU adapter"}
+LABELS = {
+    "lightfield": "Standalone light-field",
+    "gbuffer": "Standalone G-buffer",
+    "mujoco": "MuJoCo CPU adapter",
+}
 COLORS = {"lightfield": "#3478c8", "gbuffer": "#21a179", "mujoco": "#df6846"}
 
 
@@ -66,12 +70,24 @@ def batch_states(n: int) -> np.ndarray:
 def lh_batch(states: np.ndarray) -> np.ndarray:
     pos = states[..., :3]
     q = states[..., 3:7]
-    return np.stack([pos[..., 0] * 100, -pos[..., 1] * 100, pos[..., 2] * 100,
-                     -q[..., 1], q[..., 2], -q[..., 3], q[..., 0]], axis=-1).astype(np.float32)
+    return np.stack(
+        [
+            pos[..., 0] * 100,
+            -pos[..., 1] * 100,
+            pos[..., 2] * 100,
+            -q[..., 1],
+            q[..., 2],
+            -q[..., 3],
+            q[..., 0],
+        ],
+        axis=-1,
+    ).astype(np.float32)
 
 
 class BenchmarkRunner:
-    def __init__(self, render: Callable[[], torch.Tensor], close: Callable[[], None], device_name: str, library: str) -> None:
+    def __init__(
+        self, render: Callable[[], torch.Tensor], close: Callable[[], None], device_name: str, library: str
+    ) -> None:
         self.render = render
         self.close = close
         self.device_name = device_name
@@ -84,7 +100,10 @@ def make_runner(mode: str, batch: int, width: int, height: int, capsule: Path) -
     if mode == "lightfield":
         sensor = uniraster.SplitSpaceSensor(
             SplitSpaceCameraCfg(capsule, width=width, height=height, fov_deg=74, offset_pos=(0, 0, 0)),
-            batch, device="metal", dynamic_meshes=dynamic_registry())
+            batch,
+            device="metal",
+            dynamic_meshes=dynamic_registry(),
+        )
         eye_t = torch.from_numpy(np.repeat(eye[None], batch, axis=0))
         quat_t = torch.from_numpy(np.repeat(quat[None], batch, axis=0))
         states_t = torch.from_numpy(states)
@@ -99,11 +118,22 @@ def make_runner(mode: str, batch: int, width: int, height: int, capsule: Path) -
         bg_rgb[..., :] = (90, 110, 130)
         bg_depth = np.full((batch, height, width), 500.0, dtype=np.float32)
         sensor = uniraster.GBufferSplitSpaceSensor(
-            dynamic_registry(), bg_rgb, bg_depth, batch, fov_deg=74, device="metal")
+            dynamic_registry(), bg_rgb, bg_depth, batch, fov_deg=74, device="metal"
+        )
         fwd, right, up = basis
-        cam = np.array([[eye[0] * 100, -eye[1] * 100, eye[2] * 100,
-                         math.degrees(math.asin(float(fwd[2]))), math.degrees(math.atan2(float(-fwd[1]), float(fwd[0]))),
-                         math.degrees(math.atan2(float(-right[2]), float(up[2])))]], dtype=np.float32)
+        cam = np.array(
+            [
+                [
+                    eye[0] * 100,
+                    -eye[1] * 100,
+                    eye[2] * 100,
+                    math.degrees(math.asin(float(fwd[2]))),
+                    math.degrees(math.atan2(float(-fwd[1]), float(fwd[0]))),
+                    math.degrees(math.atan2(float(-right[2]), float(up[2]))),
+                ]
+            ],
+            dtype=np.float32,
+        )
         cams = np.repeat(cam, batch, axis=0)
         poses = lh_batch(states)
 
@@ -127,21 +157,31 @@ def make_runner(mode: str, batch: int, width: int, height: int, capsule: Path) -
         for i, data in enumerate(data_list):
             mujoco.mj_resetData(model, data)
             for link in range(3):
-                data.qpos[link * 7:link * 7 + 3] = states[i, link, :3]
+                data.qpos[link * 7 : link * 7 + 3] = states[i, link, :3]
             mujoco.mj_forward(model, data)
         bridge = attach_uniraster_to_mujoco(
-            model, capsule, num_envs=batch, width=width, height=height, fov_deg=74,
-            offset_pos=(0, 0, 0), device="metal")
+            model,
+            capsule,
+            num_envs=batch,
+            width=width,
+            height=height,
+            fov_deg=74,
+            offset_pos=(0, 0, 0),
+            device="metal",
+        )
 
         def render() -> torch.Tensor:
             return bridge.render_mjdata_batch(data_list, cam_pos_w=eye, cam_quat_wxyz=quat)
 
-        return BenchmarkRunner(render, bridge.close, bridge.sensor.device_name, str(bridge.sensor._native.lib_path))
+        return BenchmarkRunner(
+            render, bridge.close, bridge.sensor.device_name, str(bridge.sensor._native.lib_path)
+        )
     raise ValueError(mode)
 
 
-def measure(mode: str, batch: int, width: int, height: int, capsule: Path,
-            warmup: int, iterations: int) -> tuple[dict[str, Any], BenchmarkRunner]:
+def measure(
+    mode: str, batch: int, width: int, height: int, capsule: Path, warmup: int, iterations: int
+) -> tuple[dict[str, Any], BenchmarkRunner]:
     runner = make_runner(mode, batch, width, height, capsule)
     for _ in range(warmup):
         runner.render()
@@ -202,7 +242,9 @@ def save_results(rows: list[dict[str, Any]], runner: BenchmarkRunner, args: argp
         "cubemap_face_resolution": 64,
         "output": "float16 RGB-D on CPU",
     }
-    (OUT_DIR / "batch_render.json").write_text(json.dumps({"environment": environment, "results": rows}, indent=2), encoding="utf-8")
+    (OUT_DIR / "batch_render.json").write_text(
+        json.dumps({"environment": environment, "results": rows}, indent=2), encoding="utf-8"
+    )
     fields = [key for key in rows[0] if key != "samples_ms"]
     with (OUT_DIR / "batch_render.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
@@ -236,7 +278,9 @@ def save_results(rows: list[dict[str, Any]], runner: BenchmarkRunner, args: argp
         axis.set_xlabel("batch size (independent worlds/cameras)")
         axis.grid(alpha=0.22)
         axis.legend(fontsize=8)
-    fig.suptitle(f"UniRaster Metal batch-render benchmark | {runner.device_name} | {args.width}x{args.height} RGB-D")
+    fig.suptitle(
+        f"UniRaster Metal batch-render benchmark | {runner.device_name} | {args.width}x{args.height} RGB-D"
+    )
     fig.tight_layout()
     fig.savefig(OUT_DIR / "batch_render.png", dpi=170)
     plt.close(fig)
@@ -259,8 +303,11 @@ def main() -> None:
         for batch in args.batches:
             row, runner = measure(mode, batch, args.width, args.height, capsule, args.warmup, args.iters)
             rows.append(row)
-            print(f"{mode:10s} batch={batch:3d} | mean={row['latency_mean_ms']:8.3f} ms | "
-                  f"P95={row['latency_p95_ms']:8.3f} ms | {row['camera_fps_mean']:9.1f} camera FPS", flush=True)
+            print(
+                f"{mode:10s} batch={batch:3d} | mean={row['latency_mean_ms']:8.3f} ms | "
+                f"P95={row['latency_p95_ms']:8.3f} ms | {row['camera_fps_mean']:9.1f} camera FPS",
+                flush=True,
+            )
             runner.close()
     if not rows or runner is None:
         raise ValueError("No benchmark configurations selected")

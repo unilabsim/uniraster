@@ -87,10 +87,7 @@ def estimate_memory(
     dynamic_mesh = vertices * (3 + 3 + 4 + 1) * 4 + triangles * 3 * 4
     capsule = probes * (3 * 4 + 6 * face_size * face_size * (3 + 4))
     poses = links * 7 * 4
-    native_per_env = (
-        poses + 6 * 4 + 4 + 80 + vertices * 32 + tiles * 4
-        + tiles * 4096 * 4 + output
-    )
+    native_per_env = poses + 6 * 4 + 4 + 80 + vertices * 32 + tiles * 4 + tiles * 4096 * 4 + output
     host_per_env = output + 3 * poses + 6 * 4 + 7 * 4
     if mode == "gbuffer":
         background = pixels * (3 + 4)
@@ -112,28 +109,55 @@ def make_runner(mode: str, envs: int, width: int, height: int, capsule: Path) ->
     states = batch_states(envs)
     poses = np.ascontiguousarray(lh_batch(states))
     fwd, right, up = basis
-    cam = np.array([[
-        eye[0] * 100, -eye[1] * 100, eye[2] * 100,
-        math.degrees(math.asin(float(fwd[2]))),
-        math.degrees(math.atan2(float(-fwd[1]), float(fwd[0]))),
-        math.degrees(math.atan2(float(-right[2]), float(up[2]))),
-    ]], dtype=np.float32)
+    cam = np.array(
+        [
+            [
+                eye[0] * 100,
+                -eye[1] * 100,
+                eye[2] * 100,
+                math.degrees(math.asin(float(fwd[2]))),
+                math.degrees(math.atan2(float(-fwd[1]), float(fwd[0]))),
+                math.degrees(math.atan2(float(-right[2]), float(up[2]))),
+            ]
+        ],
+        dtype=np.float32,
+    )
     cams = np.ascontiguousarray(np.repeat(cam, envs, axis=0))
 
     if mode == "lightfield":
         sensor = uniraster.SplitSpaceSensor(
             SplitSpaceCameraCfg(capsule, width=width, height=height, fov_deg=74, offset_pos=(0, 0, 0)),
-            envs, device="metal", dynamic_meshes=dynamic_registry(),
+            envs,
+            device="metal",
+            dynamic_meshes=dynamic_registry(),
         )
         native = sensor._native
         args = (
             native.handle,
-            _ptr(sensor.v_pos), _ptr(sensor.v_nrm), _ptr(sensor.v_col), _ptr(sensor.v_link), _ptr(sensor.tris),
-            _ptr(sensor.probes_pos), _ptr(sensor.probes_rgb), _ptr(sensor.probes_rad),
-            _ptr(poses), _ptr(cams), _ptr(sensor.out_rgbd_np),
-            sensor.P, sensor.S, envs, sensor.V, sensor.T, sensor.num_links, width, height,
-            float(sensor.cfg.fov_deg), float(sensor.cfg.exposure_scale),
-            int(sensor.cfg.contact_shadow), 1, 1,
+            _ptr(sensor.v_pos),
+            _ptr(sensor.v_nrm),
+            _ptr(sensor.v_col),
+            _ptr(sensor.v_link),
+            _ptr(sensor.tris),
+            _ptr(sensor.probes_pos),
+            _ptr(sensor.probes_rgb),
+            _ptr(sensor.probes_rad),
+            _ptr(poses),
+            _ptr(cams),
+            _ptr(sensor.out_rgbd_np),
+            sensor.P,
+            sensor.S,
+            envs,
+            sensor.V,
+            sensor.T,
+            sensor.num_links,
+            width,
+            height,
+            float(sensor.cfg.fov_deg),
+            float(sensor.cfg.exposure_scale),
+            int(sensor.cfg.contact_shadow),
+            1,
+            1,
         )
 
         def render() -> float:
@@ -147,15 +171,38 @@ def make_runner(mode: str, envs: int, width: int, height: int, capsule: Path) ->
     bg_rgb[...] = (90, 110, 130)
     bg_depth = np.full((envs, height, width), 500.0, dtype=np.float32)
     sensor = uniraster.GBufferSplitSpaceSensor(
-        dynamic_registry(), bg_rgb, bg_depth, envs, fov_deg=74, device="metal",
+        dynamic_registry(),
+        bg_rgb,
+        bg_depth,
+        envs,
+        fov_deg=74,
+        device="metal",
     )
     native = sensor._native
     args = (
         native.handle,
-        _ptr(sensor.v_pos), _ptr(sensor.v_nrm), _ptr(sensor.v_col), _ptr(sensor.v_link), _ptr(sensor.tris),
-        _ptr(sensor.bg_rgb), _ptr(sensor.bg_depth), _ptr(poses), _ptr(cams), _ptr(sensor.bg_indices),
-        _ptr(sensor.out_rgbd_np), envs, sensor.B, sensor.V, sensor.T, sensor.num_links, width, height,
-        sensor.fov_deg, sensor.exposure_scale, 1, sensor.cams_per_world,
+        _ptr(sensor.v_pos),
+        _ptr(sensor.v_nrm),
+        _ptr(sensor.v_col),
+        _ptr(sensor.v_link),
+        _ptr(sensor.tris),
+        _ptr(sensor.bg_rgb),
+        _ptr(sensor.bg_depth),
+        _ptr(poses),
+        _ptr(cams),
+        _ptr(sensor.bg_indices),
+        _ptr(sensor.out_rgbd_np),
+        envs,
+        sensor.B,
+        sensor.V,
+        sensor.T,
+        sensor.num_links,
+        width,
+        height,
+        sensor.fov_deg,
+        sensor.exposure_scale,
+        1,
+        sensor.cams_per_world,
     )
 
     def render() -> float:
@@ -230,11 +277,13 @@ def save_results(
         writer.writeheader()
         for row in rows:
             flat = {key: row[key] for key in fields if key in row}
-            flat.update({
-                "estimated_host_mib": row["memory"]["host_bytes"] / MIB,
-                "estimated_metal_mib": row["memory"]["metal_bytes"] / MIB,
-                "estimated_total_with_margin_mib": row["memory"]["with_25pct_margin_bytes"] / MIB,
-            })
+            flat.update(
+                {
+                    "estimated_host_mib": row["memory"]["host_bytes"] / MIB,
+                    "estimated_metal_mib": row["memory"]["metal_bytes"] / MIB,
+                    "estimated_total_with_margin_mib": row["memory"]["with_25pct_margin_bytes"] / MIB,
+                }
+            )
             writer.writerow(flat)
 
     env_counts = sorted({int(row["envs"]) for row in rows})
@@ -318,7 +367,8 @@ def main() -> None:
     }
     print(
         f"{device} | physical={physical / GIB:.1f} GiB | Metal recommended={recommended / GIB:.1f} GiB | "
-        f"preflight budget={budget / GIB:.1f} GiB", flush=True,
+        f"preflight budget={budget / GIB:.1f} GiB",
+        flush=True,
     )
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -332,13 +382,22 @@ def main() -> None:
     for mode in args.modes:
         for envs in args.envs:
             memory = estimate_memory(
-                mode, envs, args.width, args.height, int(registry["num_verts"]),
-                int(registry["num_tris"]), int(registry["num_links"]), probes, face_size,
+                mode,
+                envs,
+                args.width,
+                args.height,
+                int(registry["num_verts"]),
+                int(registry["num_tris"]),
+                int(registry["num_links"]),
+                probes,
+                face_size,
             )
             estimate = memory["with_25pct_margin_bytes"]
             if estimate > budget:
                 reason = {
-                    "mode": mode, "envs": envs, "memory": memory,
+                    "mode": mode,
+                    "envs": envs,
+                    "memory": memory,
                     "reason": f"Estimated {estimate / MIB:.1f} MiB exceeds {budget / MIB:.1f} MiB preflight budget",
                 }
                 skipped.append(reason)
@@ -349,7 +408,8 @@ def main() -> None:
             print(
                 f"{mode:10s} env={envs:4d} | GPU mean={row['gpu_mean_ms']:8.3f} ms | "
                 f"P95={row['gpu_p95_ms']:8.3f} ms | {row['camera_fps_mean']:10.1f} camera FPS | "
-                f"estimated={estimate / MIB:8.1f} MiB", flush=True,
+                f"estimated={estimate / MIB:8.1f} MiB",
+                flush=True,
             )
     if not rows:
         raise ValueError("No benchmark configurations selected")
