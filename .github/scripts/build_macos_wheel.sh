@@ -23,8 +23,9 @@ otool -L src/uniraster/_bin/libuniraster_metal.dylib
 rm -rf dist_raw
 uv build --wheel --out-dir dist_raw
 uvx --from delocate delocate-wheel \
-  --require-archs arm64 x86_64 \
-  --wheel-dir dist dist_raw/*.whl
+  --require-archs "arm64 x86_64" \
+  --require-target-macos-version "${MACOSX_DEPLOYMENT_TARGET}" \
+  -w dist dist_raw/*.whl
 
 wheel="$(ls dist/*.whl)"
 case "$(basename "$wheel")" in
