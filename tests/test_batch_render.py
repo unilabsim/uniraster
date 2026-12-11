@@ -10,6 +10,7 @@ import torch
 import unisim
 from unisim.perception.batch_render import CameraSpec, RenderSceneDescription
 from unisim.perception.descriptors import GeomType
+from unisim.utils.math import np_quat_apply, np_quat_mul
 
 import uniraster
 from uniraster._scene import convert_scene, primitive_mesh
@@ -186,3 +187,113 @@ def test_unisim_batch_renderer_conformance(num_envs: int) -> None:
         num_envs=num_envs, num_cameras=1, width=32, height=32, face_res=64
     )
     unisim.assert_batch_renderer_conformance(renderer)
+
+
+def _rotation(axis: tuple[float, float, float], degrees: float) -> np.ndarray:
+    """Unit wxyz quaternion of a rotation about ``axis``."""
+    unit = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
+    half = np.deg2rad(degrees) / 2.0
+    return np.concatenate([[np.cos(half)], np.sin(half) * unit])
+
+
+def _opengl_axes(camera_quat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Forward (-Z), right (+X), and up (+Y) of one OpenGL camera frame."""
+    return (
+        np_quat_apply(camera_quat, [0.0, 0.0, -1.0]),
+        np_quat_apply(camera_quat, [1.0, 0.0, 0.0]),
+        np_quat_apply(camera_quat, [0.0, 1.0, 0.0]),
+    )
+
+
+def _pixel(relative: np.ndarray, axes: tuple[np.ndarray, ...], size: int) -> np.ndarray:
+    """Pixel-centre ``(row, col)`` of a point given relative to the camera.
+
+    The contract samples pixels at their centres row-major from the top-left
+    with square pixels, the principal point at the image center, and here a
+    vertical field of view of 45 degrees.
+    """
+    forward, right, up = axes
+    focal = 0.5 * size / np.tan(np.deg2rad(45.0) / 2.0)
+    depth = relative @ forward
+    return np.array(
+        [0.5 * size - focal * (relative @ up) / depth, 0.5 * size + focal * (relative @ right) / depth]
+    )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
+def test_image_follows_the_opengl_camera_frame_for_every_orientation() -> None:
+    """A flat red tile on a gray floor must land where the bound camera puts it.
+
+    The symmetric conformance slab cannot see an image rotation, and a camera
+    that looks exactly up or down is the pole of the yaw/roll decomposition.
+    Every camera is placed so the tile lies off-center with its long edge
+    along world ``+X``; the tile is flat so its side faces cannot bias it.
+    """
+    size = 128
+    half_extents = (0.06, 0.025, 0.002)
+    top = np.array([0.0, 0.0, 2.0 * half_extents[2]])
+    orientations = {
+        f"vertical-roll-{roll:g}": _rotation((0.0, 0.0, 1.0), roll)
+        for roll in (0.0, 45.0, 90.0, 180.0, 200.0, 270.0)
+    }
+    orientations["vertical-tilt-0.002"] = _rotation((1.0, 0.0, 0.0), 0.002)
+    orientations["vertical-tilt-0.05"] = _rotation((1.0, 0.0, 0.0), 0.05)
+    orientations["pitch-down-80"] = _rotation((1.0, 0.0, 0.0), 10.0)
+    orientations["pitch-down-30"] = _rotation((1.0, 0.0, 0.0), 60.0)
+    orientations["yaw-120-pitch-down-70-roll-30"] = np_quat_mul(
+        np_quat_mul(_rotation((0.0, 0.0, 1.0), 120.0), _rotation((1.0, 0.0, 0.0), 20.0)),
+        _rotation((0.0, 0.0, 1.0), 30.0),
+    )
+    scene = RenderSceneDescription(
+        body_names=("tile",),
+        geom_types=(GeomType.PLANE, GeomType.BOX),
+        geom_sizes=np.array([[0.0, 0.0, 0.0], half_extents]),
+        geom_local_pos=np.zeros((2, 3)),
+        geom_local_quat=np.tile(np.array([1.0, 0.0, 0.0, 0.0]), (2, 1)),
+        geom_body_ids=np.array([-1, 0], dtype=np.intp),
+        geom_colors=np.array([[0.2, 0.2, 0.2, 1.0], [1.0, 0.0, 0.0, 1.0]], dtype=np.float32),
+    )
+    # One metre in front of the tile, a quarter metre to its left and a quarter
+    # metre above it, so the tile sits right of and below the image center.
+    placements = {}
+    for name, quat in orientations.items():
+        forward, right, up = _opengl_axes(quat)
+        placements[name] = (top - forward - 0.25 * right + 0.25 * up, quat)
+    cameras = tuple(
+        CameraSpec(
+            name=name,
+            width=size,
+            height=size,
+            fov_y=45.0,
+            offset_pos=position,
+            offset_quat=quat,
+        )
+        for name, (position, quat) in placements.items()
+    )
+    renderer = uniraster.create_batch_renderer(num_envs=1, num_cameras=len(cameras), width=size, height=size)
+    renderer.materialize(scene)
+    renderer.bind_pose_layout(scene.body_names)
+    renderer.bind_cameras(cameras)
+    pos = torch.zeros((1, 1, 3), dtype=torch.float32, device="cuda")
+    quat = torch.zeros((1, 1, 4), dtype=torch.float32, device="cuda")
+    quat[..., 0] = 1.0
+    renderer.update_pose_tensor(unisim.PoseTensorView(scene.body_names, pos, quat))
+    frames = renderer.render_tensor().rgbd[0].float().cpu().numpy()
+    renderer.close()
+
+    for index, (name, (position, camera_quat)) in enumerate(placements.items()):
+        axes = _opengl_axes(camera_quat)
+        center = _pixel(top - position, axes, size)
+        along_x = _pixel(top + [0.05, 0.0, 0.0] - position, axes, size) - center
+        frame = frames[index]
+        red = (frame[..., 0] - frame[..., 1] > 0.15) & (frame[..., 0] - frame[..., 2] > 0.15)
+        assert red.sum() >= 80, f"{name}: the tile is not fully in view ({red.sum()} pixels)"
+        pixels = np.stack(np.nonzero(red), axis=1) + 0.5
+        _, _, directions = np.linalg.svd(pixels - pixels.mean(axis=0), full_matrices=False)
+        measured = np.degrees(np.arctan2(directions[0, 0], directions[0, 1]))
+        expected = np.degrees(np.arctan2(along_x[0], along_x[1]))
+        turned = (measured - expected + 90.0) % 180.0 - 90.0
+        np.testing.assert_allclose(
+            pixels.mean(axis=0), center, atol=1.0, err_msg=f"{name}: the tile is not where the camera puts it"
+        )
+        assert abs(turned) < 4.0, f"{name}: the image is turned by {turned:.1f} degrees"
