@@ -11,6 +11,7 @@ UniRaster renders photorealistic RGB-D for embodied AI without a graphics pipeli
 
 - [Simulator Adapters](adapters.md): any physics engine that gives link poses as a tensor, plus a MuJoCo demo
 - [Scene Capsules](scene_capsules.md): the capsule format, and baking from meshes
+- [Visual Domain Randomization](visual_dr.md): camera, material, light, tabletop, and RGB-D sensor DR on CUDA and Metal
 - [SpatialWorld-Bench](spatialworld_bench.md): `WorldMutator` and the paired evaluation protocol
 
 ## Design

@@ -12,9 +12,9 @@ constant int MAX_TILE_TRIS = 4096;
 
 struct alignas(16) UniRasterCam {
     float eye[3];
-    float pad0;
+    float cx;
     float fwd[3];
-    float pad1;
+    float cy;
     float right[3];
     float pad2;
     float up[3];
@@ -71,6 +71,9 @@ kernel void uniraster_build_cameras(
     constant int& W [[buffer(4)]],
     constant float& fov_deg [[buffer(5)]],
     constant int& cams_per_world [[buffer(6)]],
+    constant int& H [[buffer(7)]],
+    const device float* cam_intrinsics [[buffer(8)]],
+    constant bool& use_dr [[buffer(9)]],
     uint i [[thread_position_in_grid]]) {
     if ((int)i >= N_cams) return;
     const device float* c = cam_deg + i * 6;
@@ -80,8 +83,8 @@ kernel void uniraster_build_cameras(
     const float sr = sin(c[5] * deg2rad), cr = cos(c[5] * deg2rad);
 
     UniRasterCam oc;
-    oc.eye[0] = c[0]; oc.eye[1] = c[1]; oc.eye[2] = c[2]; oc.pad0 = 0.0f;
-    oc.fwd[0] = cp * cy; oc.fwd[1] = cp * sy; oc.fwd[2] = sp; oc.pad1 = 0.0f;
+    oc.eye[0] = c[0]; oc.eye[1] = c[1]; oc.eye[2] = c[2]; oc.cx = 0.5f * float(W);
+    oc.fwd[0] = cp * cy; oc.fwd[1] = cp * sy; oc.fwd[2] = sp; oc.cy = 0.5f * float(H);
     oc.right[0] = sr * sp * cy - cr * sy;
     oc.right[1] = sr * sp * sy + cr * cy;
     oc.right[2] = -sr * cp; oc.pad2 = 0.0f;
@@ -89,6 +92,11 @@ kernel void uniraster_build_cameras(
     oc.up[1] = cy * sr - cr * sp * sy;
     oc.up[2] = cr * cp;
     oc.focal = 0.5f * float(W) / tan(0.5f * fov_deg * deg2rad);
+    if (use_dr && cam_intrinsics != nullptr) {
+        oc.focal = cam_intrinsics[i * 3];
+        oc.cx = cam_intrinsics[i * 3 + 1];
+        oc.cy = cam_intrinsics[i * 3 + 2];
+    }
     // The host supplies a zero-filled background-index buffer for lightfield mode.
     oc.bg_idx = bg_indices[i];
     oc.world_idx = (cams_per_world > 1) ? ((int)i / cams_per_world) : (int)i;
@@ -107,7 +115,10 @@ static inline UniRasterProjVert project_and_shade_vertex(
     int L,
     int W,
     int H,
-    float exp_scale) {
+    float exp_scale,
+    const device float* link_mat_dr,
+    const device float* world_light_dr,
+    bool use_dr) {
     const int world_i = cam.world_idx;
     const int lid = v_link[vid];
     const device float* tf = poses + ((ulong)world_i * L + lid) * 7;
@@ -130,8 +141,8 @@ static inline UniRasterProjVert project_and_shade_vertex(
     if (z_cm > 1.2f) {
         const float inv_z = 1.0f / z_cm;
         pv.inv_z = inv_z;
-        pv.sx = 0.5f * float(W) + cam.focal * dot(rel, right) * inv_z;
-        pv.sy = 0.5f * float(H) - cam.focal * dot(rel, up) * inv_z;
+        pv.sx = cam.cx + cam.focal * dot(rel, right) * inv_z;
+        pv.sy = cam.cy - cam.focal * dot(rel, up) * inv_z;
     } else {
         pv.inv_z = 0.0f;
         pv.sx = -1e5f;
@@ -140,19 +151,36 @@ static inline UniRasterProjVert project_and_shade_vertex(
 
     const float3 v_dir = safe_normalize(-rel);
     if (dot(wn, v_dir) < 0.0f) wn = -wn;
-    const float3 base_c = float3(v_col[vid * 4], v_col[vid * 4 + 1], v_col[vid * 4 + 2]);
-    const float rough = v_col[vid * 4 + 3];
+    float3 base_c = float3(v_col[vid * 4], v_col[vid * 4 + 1], v_col[vid * 4 + 2]);
+    float rough = v_col[vid * 4 + 3];
 
     if (rough < -1.5f) {
         pv.r = base_c.x; pv.g = base_c.y; pv.b = base_c.z; pv.pad = -2.0f;
         return pv;
+    }
+    if (use_dr && link_mat_dr != nullptr) {
+        const device float* lm = link_mat_dr + ((ulong)world_i * L + lid) * 4;
+        const float mw = lm[3];
+        if (mw >= 0.0f) {
+            base_c = saturate(float3(lm[0], lm[1], lm[2]));
+            if (rough >= 0.0f) rough = clamp(mw, 0.03f, 0.98f);
+        } else {
+            base_c = saturate(base_c * float3(lm[0], lm[1], lm[2]));
+            if (rough >= 0.0f) rough = clamp(rough + (-mw - 1.0f), 0.03f, 0.98f);
+        }
     }
     if (rough < 0.0f) {
         pv.r = saturate(base_c.x); pv.g = saturate(base_c.y); pv.b = saturate(base_c.z); pv.pad = 0.0f;
         return pv;
     }
 
-    const float3 l_sun = safe_normalize(float3(-0.48f, -0.36f, 0.80f));
+    float3 l_sun = safe_normalize(float3(-0.48f, -0.36f, 0.80f));
+    float exp_eff = exp_scale;
+    if (use_dr && world_light_dr != nullptr) {
+        const device float* wl = world_light_dr + (ulong)world_i * 4;
+        l_sun = safe_normalize(float3(wl[0], wl[1], wl[2]));
+        exp_eff *= wl[3];
+    }
     const float3 l_fill = safe_normalize(float3(0.42f, 0.55f, 0.72f));
     const float ndl1 = max(dot(wn, l_sun), 0.0f);
     const float ndl2 = max(dot(wn, l_fill), 0.0f);
@@ -169,9 +197,9 @@ static inline UniRasterProjVert project_and_shade_vertex(
     const float lin_r = base_c.x * (amb.x + diff1 * 1.04f + diff2 * 0.94f) + spec;
     const float lin_g = base_c.y * (amb.y + diff1 * 1.00f + diff2 * 0.97f) + spec;
     const float lin_b = base_c.z * (amb.z + diff1 * 0.94f + diff2 * 1.04f) + spec;
-    pv.r = aces_tonemap_srgb(lin_r, exp_scale);
-    pv.g = aces_tonemap_srgb(lin_g, exp_scale);
-    pv.b = aces_tonemap_srgb(lin_b, exp_scale);
+    pv.r = aces_tonemap_srgb(lin_r, exp_eff);
+    pv.g = aces_tonemap_srgb(lin_g, exp_eff);
+    pv.b = aces_tonemap_srgb(lin_b, exp_eff);
     pv.pad = 0.0f;
     return pv;
 }
@@ -190,13 +218,16 @@ kernel void uniraster_project_and_shade_verts(
     constant int& W [[buffer(10)]],
     constant int& H [[buffer(11)]],
     constant float& exp_scale [[buffer(12)]],
+    const device float* link_mat_dr [[buffer(13)]],
+    const device float* world_light_dr [[buffer(14)]],
+    constant bool& use_dr [[buffer(15)]],
     uint2 pos [[thread_position_in_grid]]) {
     const int vid = (int)pos.x;
     const int cam_i = (int)pos.y;
     if (vid >= V || cam_i >= N_cams) return;
     const UniRasterCam cam = cams[cam_i];
     out_pv[(ulong)cam_i * V + vid] = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, vid, L, W, H, exp_scale);
+        v_pos, v_nrm, v_col, v_link, poses, cam, vid, L, W, H, exp_scale, link_mat_dr, world_light_dr, use_dr);
 }
 
 kernel void uniraster_project_shade_and_bin_triangles(
@@ -219,6 +250,9 @@ kernel void uniraster_project_shade_and_bin_triangles(
     constant float& exp_scale [[buffer(16)]],
     constant int& tiles_x [[buffer(17)]],
     constant int& tiles_y [[buffer(18)]],
+    const device float* link_mat_dr [[buffer(19)]],
+    const device float* world_light_dr [[buffer(20)]],
+    constant bool& use_dr [[buffer(21)]],
     uint2 pos [[thread_position_in_grid]]) {
     const int tid = (int)pos.x;
     const int cam_i = (int)pos.y;
@@ -229,11 +263,11 @@ kernel void uniraster_project_shade_and_bin_triangles(
     const int i1 = tris[tid * 3 + 1];
     const int i2 = tris[tid * 3 + 2];
     const UniRasterProjVert v0 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i0, L, W, H, exp_scale);
+        v_pos, v_nrm, v_col, v_link, poses, cam, i0, L, W, H, exp_scale, link_mat_dr, world_light_dr, use_dr);
     const UniRasterProjVert v1 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i1, L, W, H, exp_scale);
+        v_pos, v_nrm, v_col, v_link, poses, cam, i1, L, W, H, exp_scale, link_mat_dr, world_light_dr, use_dr);
     const UniRasterProjVert v2 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i2, L, W, H, exp_scale);
+        v_pos, v_nrm, v_col, v_link, poses, cam, i2, L, W, H, exp_scale, link_mat_dr, world_light_dr, use_dr);
 
     if (v0.z_cm <= 1.2f || v1.z_cm <= 1.2f || v2.z_cm <= 1.2f) return;
     const float area = (v1.sx - v0.sx) * (v2.sy - v0.sy) - (v1.sy - v0.sy) * (v2.sx - v0.sx);
@@ -353,6 +387,81 @@ static inline float3 eval_natural_oak_wood_srgb(float wx_cm, float wy_cm, float 
     return saturate(mix(c_dark, c_lite, grain_t) * plank_tint * shade_mul);
 }
 
+static inline float3 eval_dr_tabletop_srgb(
+    float wx_cm, float wy_cm, float shade_mul, const device float* tbl_dr) {
+    int style = int(tbl_dr[0] + 0.5f);
+    float off_u = tbl_dr[1];
+    float off_v = tbl_dr[2];
+    float sc = max(tbl_dr[3], 0.20f);
+    float3 c_base = float3(tbl_dr[4], tbl_dr[5], tbl_dr[6]);
+    float contrast = min(max(tbl_dr[7], 0.05f), 1.6f);
+
+    float theta = (hash2d_oak(off_u * 0.037f, off_v * 0.053f) - 0.5f) * 3.14159265f;
+    float st, ct;
+    st = sin(theta); ct = cos(theta);
+    float ru = (wx_cm * ct - wy_cm * st) * sc + off_u;
+    float rv = (wx_cm * st + wy_cm * ct) * sc + off_v;
+
+    float3 rgb = c_base;
+    if (style == 0) {
+        float plank_w = 22.0f;
+        float pid = floor(rv / plank_w);
+        float v_loc = rv - pid * plank_w - 0.5f * plank_w;
+        float p_seed = hash2d_oak(pid * 3.7f + off_u * 0.01f, 1.9f);
+        float u_off = ru + p_seed * 95.0f;
+        float n1 = vnoise2d_oak(u_off * 0.048f, rv * 0.20f);
+        float n2 = vnoise2d_oak(u_off * 0.16f, rv * 0.65f);
+        float n3 = vnoise2d_oak(u_off * 0.72f, rv * 5.20f);
+        float warp = (n1 - 0.5f) * 2.5f + (n2 - 0.5f) * 0.80f;
+        float cx_arch = (p_seed - 0.5f) * 9.5f;
+        float rad = sqrt((v_loc - cx_arch) * (v_loc - cx_arch) * 1.85f + (u_off * 0.078f) * (u_off * 0.078f) + 6.0f) + warp;
+        float ring = pow(min(max(0.5f + 0.5f * sin(rad * 3.45f), 0.0f), 1.0f), 0.60f);
+        float fibers = 0.5f + 0.5f * sin(rv * 10.5f + warp * 3.4f + n3 * 2.1f);
+        float grain_t = min(max(0.68f * ring + 0.20f * fibers + 0.12f * n2, 0.0f), 1.0f);
+        float plank_tint = 0.96f + 0.07f * p_seed;
+        float lo = max(0.15f, 1.0f - 0.26f * contrast);
+        float hi = 1.0f + 0.22f * contrast;
+        float m = (lo + (hi - lo) * grain_t) * plank_tint;
+        rgb = (c_base * m);
+    } else if (style == 1) {
+        float micro = vnoise2d_oak(ru * 1.65f, rv * 1.65f);
+        float macro = vnoise2d_oak(ru * 0.055f, rv * 0.055f);
+        float m = 1.0f + contrast * (0.09f * (micro - 0.5f) + 0.14f * (macro - 0.5f));
+        rgb = (c_base * m);
+    } else if (style == 2) {
+        float cell_cm = 11.0f;
+        float gx = ru / cell_cm;
+        float gy = rv / cell_cm;
+        float fx = gx - floor(gx);
+        float fy = gy - floor(gy);
+        float ax = min(fx, 1.0f - fx);
+        float ay = min(fy, 1.0f - fy);
+        float edge = min(max(min(ax, ay) * 18.0f, 0.0f), 1.0f);
+        float parity = fmod(fabs(floor(gx) + floor(gy)), 2.0f);
+        float pat = 0.5f + (parity - 0.5f) * edge;
+        float grain = 0.97f + 0.06f * vnoise2d_oak(ru * 1.1f, rv * 1.1f);
+        float lo = max(0.10f, 1.0f - 0.45f * contrast);
+        float hi = 1.0f + 0.30f * contrast;
+        float m = (lo + (hi - lo) * pat) * grain;
+        rgb = (c_base * m);
+    } else {
+        float n1 = vnoise2d_oak(ru * 0.22f, rv * 0.22f);
+        float n2 = vnoise2d_oak(ru * 0.85f, rv * 0.85f);
+        float n3 = vnoise2d_oak(ru * 2.90f, rv * 2.90f);
+        float fbm = 0.50f * n1 + 0.32f * n2 + 0.18f * n3;
+        float chip_hi = (n3 > 0.78f) ? 0.22f : 0.0f;
+        float chip_lo = (n2 < 0.20f && n3 < 0.35f) ? -0.20f : 0.0f;
+        float m = 1.0f + contrast * ((fbm - 0.5f) * 0.45f + chip_hi + chip_lo);
+        rgb = (c_base * m);
+    }
+
+    return float3(
+        min(max(rgb.x * shade_mul, 0.0f), 1.0f),
+        min(max(rgb.y * shade_mul, 0.0f), 1.0f),
+        min(max(rgb.z * shade_mul, 0.0f), 1.0f)
+    );
+}
+
 static inline void composite_dynamic_tiles(
     const device int* tris,
     const device UniRasterProjVert* pv_all,
@@ -440,9 +549,11 @@ static inline void apply_oak_material(
     float best_z,
     thread float& best_r,
     thread float& best_g,
-    thread float& best_b) {
-    const float rx_o = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-    const float ry_o = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+    thread float& best_b,
+    const device float* world_table_dr,
+    bool use_dr) {
+    const float rx_o = (float(px) + 0.5f - cam.cx) / cam.focal;
+    const float ry_o = (cam.cy - (float(py) + 0.5f)) / cam.focal;
     const float3 eye = float3(cam.eye[0], cam.eye[1], cam.eye[2]);
     const float3 fwd = float3(cam.fwd[0], cam.fwd[1], cam.fwd[2]);
     const float3 right = float3(cam.right[0], cam.right[1], cam.right[2]);
@@ -469,7 +580,9 @@ static inline void apply_oak_material(
     }
     float vign = 1.03f - 0.0005f * sqrt((hit_w.x - 50.0f) * (hit_w.x - 50.0f) + hit_w.y * hit_w.y);
     vign = clamp(vign, 0.88f, 1.04f);
-    const float3 oak_c = eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
+    const float3 oak_c = (use_dr && world_table_dr != nullptr)
+        ? eval_dr_tabletop_srgb(hit_w.x, hit_w.y, ao * vign, world_table_dr + (ulong)world_i * 8)
+        : eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
     best_r = oak_c.x; best_g = oak_c.y; best_b = oak_c.z;
 }
 
@@ -513,6 +626,8 @@ kernel void uniraster_raster_gbuffer_tiles(
     constant int& tiles_x [[buffer(15)]],
     constant int& tiles_y [[buffer(16)]],
     constant int& mode [[buffer(17)]],
+    const device float* world_table_dr [[buffer(18)]],
+    constant bool& use_dr [[buffer(19)]],
     uint2 tile_pos [[threadgroup_position_in_grid]],
     uint2 local_pos [[thread_position_in_threadgroup]]) {
     threadgroup SharedTri s_tris[32];
@@ -540,8 +655,8 @@ kernel void uniraster_raster_gbuffer_tiles(
         const float dz = bg_depth_cm[bg_px_off];
         best_z = (dz > 1.0f) ? dz : 1e9f;
         if (best_z < 380.0f && L >= 12) {
-            const float rx = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-            const float ry = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+            const float rx = (float(px) + 0.5f - cam.cx) / cam.focal;
+            const float ry = (cam.cy - (float(py) + 0.5f)) / cam.focal;
             const float3 eye = float3(cam.eye[0], cam.eye[1], cam.eye[2]);
             const float3 fwd = float3(cam.fwd[0], cam.fwd[1], cam.fwd[2]);
             const float3 right = float3(cam.right[0], cam.right[1], cam.right[2]);
@@ -577,7 +692,7 @@ kernel void uniraster_raster_gbuffer_tiles(
         best_r, best_g, best_b, best_z, best_mat);
     if (!valid_px) return;
     if (best_mat < -1.5f && best_z < 1e7f) {
-        apply_oak_material(cam, poses, world_i, L, W, H, px, py, best_z, best_r, best_g, best_b);
+        apply_oak_material(cam, poses, world_i, L, W, H, px, py, best_z, best_r, best_g, best_b, world_table_dr, use_dr);
     }
     const ulong out_px = ((ulong)cam_i * H + py) * W + px;
     write_pixel(out_rgb_u8, out_rgbd_f16, out_px, mode, best_r, best_g, best_b, best_z);
@@ -708,6 +823,8 @@ kernel void uniraster_raster_lightfield_tiles(
     constant int& tiles_y [[buffer(19)]],
     constant int& shadow_mode [[buffer(20)]],
     constant int& mode [[buffer(21)]],
+    const device float* world_table_dr [[buffer(22)]],
+    constant bool& use_dr [[buffer(23)]],
     uint2 tile_pos [[threadgroup_position_in_grid]],
     uint2 local_pos [[thread_position_in_threadgroup]]) {
     threadgroup SharedTri s_tris[32];
@@ -782,8 +899,8 @@ kernel void uniraster_raster_lightfield_tiles(
     float best_z = 1e9f;
     float best_mat = 0.0f;
     if (valid_px) {
-        const float rx = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-        const float ry = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+        const float rx = (float(px) + 0.5f - cam.cx) / cam.focal;
+        const float ry = (cam.cy - (float(py) + 0.5f)) / cam.focal;
         const float3 raw_ray = fwd + rx * right + ry * up;
         const float3 d = safe_normalize(raw_ray);
         const float cos_fwd = dot(d, fwd);
@@ -834,7 +951,7 @@ kernel void uniraster_raster_lightfield_tiles(
         best_r, best_g, best_b, best_z, best_mat);
     if (!valid_px) return;
     if (best_mat < -1.5f && best_z < 1e7f) {
-        apply_oak_material(cam, poses, world_i, L, W, H, px, py, best_z, best_r, best_g, best_b);
+        apply_oak_material(cam, poses, world_i, L, W, H, px, py, best_z, best_r, best_g, best_b, world_table_dr, use_dr);
     }
     const ulong out_px = ((ulong)cam_i * H + py) * W + px;
     write_pixel(out_rgb_u8, out_rgbd_f16, out_px, mode, best_r, best_g, best_b, best_z);
@@ -846,7 +963,7 @@ struct alignas(16) UniRasterLightfieldProbeSet {
     int pidx[3];
     int kcount;
     float weights[3];
-    float pad0;
+    float cx;
     float3 ppos[3];
 };
 
@@ -894,7 +1011,7 @@ kernel void uniraster_select_lightfield_probes(
 
     UniRasterLightfieldProbeSet result;
     result.kcount = k_use;
-    result.pad0 = 0.0f;
+    result.cx = 0.0f;
     float wsum = 0.0f;
     for (int k = 0; k < 3; ++k) {
         result.pidx[k] = best_i[k];
@@ -939,8 +1056,8 @@ kernel void uniraster_raster_static_lightfield(
     const float3 fwd = float3(cam.fwd[0], cam.fwd[1], cam.fwd[2]);
     const float3 right = float3(cam.right[0], cam.right[1], cam.right[2]);
     const float3 up = float3(cam.up[0], cam.up[1], cam.up[2]);
-    const float rx = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-    const float ry = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+    const float rx = (float(px) + 0.5f - cam.cx) / cam.focal;
+    const float ry = (cam.cy - (float(py) + 0.5f)) / cam.focal;
     const float3 raw_ray = fwd + rx * right + ry * up;
     const float3 d = safe_normalize(raw_ray);
     const float cos_fwd = dot(d, fwd);
@@ -970,4 +1087,105 @@ kernel void uniraster_raster_static_lightfield(
     const float best_z = best_t_ray * cos_fwd;
     const ulong out_px = ((ulong)cam_i * H + py) * W + px;
     write_pixel(out_rgb_u8, out_rgbd_f16, out_px, mode, best_r, best_g, best_b, best_z);
+}
+
+static inline uint uniraster_splitmix32(ulong z) {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
+    return uint(z ^ (z >> 31));
+}
+static inline float uniraster_rand_u01(ulong seed, uint cam_i, uint x, uint y, uint chan) {
+    ulong h = seed ^ (ulong(cam_i) * 0x9e3779b97f4a7c15UL) ^ (ulong(y) * 0x517cc1b727220a95UL)
+        ^ (ulong(x) * 0x94d049bb133111ebUL) ^ (ulong(chan) * 0xd6e8feb86659fd93UL);
+    return float(uniraster_splitmix32(h) >> 8) * (1.0f / 16777216.0f);
+}
+static inline float2 uniraster_randn2(ulong seed, uint cam_i, uint x, uint y, uint tag) {
+    float u1 = max(uniraster_rand_u01(seed, cam_i, x, y, tag * 2u), 1e-7f);
+    float u2 = uniraster_rand_u01(seed, cam_i, x, y, tag * 2u + 1u);
+    float r = sqrt(-2.0f * log(u1));
+    return float2(r * cos(6.28318530718f * u2), r * sin(6.28318530718f * u2));
+}
+static inline float uniraster_patch_randn(ulong seed, uint cam_i, int px, int py) {
+    float gx = float(px) / 7.0f, gy = float(py) / 7.0f;
+    int ix = int(floor(gx)), iy = int(floor(gy));
+    float fx = gx - float(ix), fy = gy - float(iy);
+    float g00 = uniraster_randn2(seed, cam_i, uint(ix), uint(iy), 41u).x;
+    float g10 = uniraster_randn2(seed, cam_i, uint(ix + 1), uint(iy), 41u).x;
+    float g01 = uniraster_randn2(seed, cam_i, uint(ix), uint(iy + 1), 41u).x;
+    float g11 = uniraster_randn2(seed, cam_i, uint(ix + 1), uint(iy + 1), 41u).x;
+    float wx0 = 1.0f - fx, wy0 = 1.0f - fy;
+    float interp = (wx0 * g00 + fx * g10) * wy0 + (wx0 * g01 + fx * g11) * fy;
+    float variance = (wx0 * wx0 + fx * fx) * (wy0 * wy0 + fy * fy);
+    return interp * rsqrt(max(variance, 1e-6f));
+}
+static inline half4 uniraster_load_rgbd(const device half* src, int cam, int x, int y, int W, int H) {
+    x = clamp(x, 0, W - 1); y = clamp(y, 0, H - 1);
+    ulong i = ((ulong)cam * H + y) * W + x;
+    return half4(src[i * 4], src[i * 4 + 1], src[i * 4 + 2], src[i * 4 + 3]);
+}
+kernel void uniraster_apply_sensor_dr(
+    const device half* clean [[buffer(0)]], device half* obs [[buffer(1)]],
+    const device float* photo_params [[buffer(2)]], const device float* depth_params [[buffer(3)]],
+    const device ulong* cam_base_seeds [[buffer(4)]], const device uint* cam_frame_idxs [[buffer(5)]],
+    constant int& N_cams [[buffer(6)]], constant int& W [[buffer(7)]], constant int& H [[buffer(8)]],
+    constant int& enable_photo [[buffer(9)]], constant int& enable_depth [[buffer(10)]],
+    constant int& cam_offset [[buffer(11)]], constant ulong& fallback_seed [[buffer(12)]],
+    constant uint& fallback_frame [[buffer(13)]], uint3 gid [[thread_position_in_grid]]) {
+    if (gid.x >= (uint)W || gid.y >= (uint)H || gid.z >= (uint)N_cams) return;
+    int px = int(gid.x), py = int(gid.y), cam = int(gid.z), global_cam = cam_offset + cam;
+    ulong base_seed = cam_base_seeds != nullptr ? cam_base_seeds[cam] : fallback_seed;
+    uint frame = cam_frame_idxs != nullptr ? cam_frame_idxs[cam] : fallback_frame;
+    ulong frame_seed = base_seed ^ (ulong(frame) * 0x9e3779b97f4a7c15UL + 0xbf58476d1ce4e5b9UL);
+    const device float* pp = enable_photo && photo_params != nullptr ? photo_params + (ulong)cam * 12 : nullptr;
+    const device float* dp = enable_depth && depth_params != nullptr ? depth_params + (ulong)cam * 8 : nullptr;
+    half4 center = uniraster_load_rgbd(clean, cam, px, py, W, H);
+    float3 rgb = float3(center.xyz);
+    float depth = float(center.w);
+    if (pp != nullptr && pp[8] > 0.0f) {
+        float3 blurred = float3(0.0f);
+        const float weights[3] = {1.0f, 2.0f, 1.0f};
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx)
+            blurred += float3(uniraster_load_rgbd(clean, cam, px + dx, py + dy, W, H).xyz) * (weights[dx + 1] * weights[dy + 1]);
+        rgb = mix(rgb, blurred * (1.0f / 16.0f), clamp(pp[8], 0.0f, 1.0f));
+    }
+    if (pp != nullptr) {
+        float3 c = rgb * float3(pp[0], pp[1], pp[2]) + pp[3];
+        c = (c - 0.5f) * pp[4] + 0.5f;
+        float sat = pp[6], hue = pp[7];
+        if (sat != 1.0f || hue != 0.0f) {
+            float mean = (c.r + c.g + c.b) / 3.0f;
+            float3 chroma = c - mean;
+            float3 k = cross(float3(0.577350269f), chroma);
+            c = mean + sat * (chroma * cos(hue) + k * sin(hue));
+        }
+        float nx = (float(px) + 0.5f - 0.5f * W) / (0.5f * max(W, 1));
+        float ny = (float(py) + 0.5f - 0.5f * H) / (0.5f * max(H, 1));
+        c *= max(1.0f - pp[9] * 0.5f * (nx * nx + ny * ny), 0.15f);
+        c = pow(saturate(c), pp[5]);
+        float luma = max(dot(c, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+        float sigma = sqrt(pp[10] * pp[10] * luma + pp[11] * pp[11]);
+        float2 n01 = uniraster_randn2(frame_seed, global_cam, px, py, 1u);
+        float n2 = uniraster_randn2(frame_seed, global_cam, px, py, 2u).x;
+        rgb = saturate(c + sigma * float3(n01.x, n01.y, n2));
+    }
+    if (dp != nullptr) {
+        if (depth < dp[0] || depth > dp[1]) depth = 0.0f;
+        if (depth > 0.0f && dp[5] > 0.0f) {
+            float jump = 0.0f;
+            jump = max(jump, fabs(depth - float(uniraster_load_rgbd(clean, cam, px - 1, py, W, H).w)));
+            jump = max(jump, fabs(depth - float(uniraster_load_rgbd(clean, cam, px + 1, py, W, H).w)));
+            jump = max(jump, fabs(depth - float(uniraster_load_rgbd(clean, cam, px, py - 1, W, H).w)));
+            jump = max(jump, fabs(depth - float(uniraster_load_rgbd(clean, cam, px, py + 1, W, H).w)));
+            if (jump > dp[4] * max(depth, 0.15f) && uniraster_rand_u01(frame_seed, global_cam, px, py, 17u) < dp[5]) depth = 0.0f;
+        }
+        if (depth > 0.0f && dp[6] > -50.0f && uniraster_patch_randn(frame_seed, global_cam, px, py) < dp[6]) depth = 0.0f;
+        if (depth > 0.0f && (dp[2] > 0.0f || dp[3] > 0.0f)) {
+            float sigma = dp[2] + dp[3] * depth * depth;
+            depth = max(0.0f, depth + sigma * uniraster_randn2(frame_seed, global_cam, px, py, 9u).x);
+            if (depth < dp[0] || depth > dp[1]) depth = 0.0f;
+        }
+        if (depth > 0.0f && dp[7] > 0.0f) depth = floor(depth / dp[7] + 0.5f) * dp[7];
+    }
+    ulong out = ((ulong)cam * H + py) * W + px;
+    obs[out * 4] = half(rgb.r); obs[out * 4 + 1] = half(rgb.g); obs[out * 4 + 2] = half(rgb.b); obs[out * 4 + 3] = half(depth);
 }

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         MetalSplitSpaceSensor,
         SplitSpaceCameraCfg,
         SplitSpaceSensor,
+        VisualDRCfg,
     )
     from .world.capsule import SceneCapsule
     from .world.mutator import WorldMutator
@@ -43,6 +44,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "ESDFCollider": (".ops.esdf", "ESDFCollider"),
     "DynamicMeshRegistry": (".sensors", "DynamicMeshRegistry"),
     "SplitSpaceCameraCfg": (".sensors", "SplitSpaceCameraCfg"),
+    "VisualDRCfg": (".sensors", "VisualDRCfg"),
     "SplitSpaceSensor": (".sensors", "SplitSpaceSensor"),
     "GBufferSplitSpaceSensor": (".sensors", "GBufferSplitSpaceSensor"),
     "MetalSplitSpaceSensor": (".sensors", "MetalSplitSpaceSensor"),

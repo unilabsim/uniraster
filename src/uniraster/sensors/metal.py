@@ -26,6 +26,7 @@ from .config import CameraDataCompat, SplitSpaceCameraCfg
 from .gbuffer import GBufferSplitSpaceSensor
 from .geometry import DynamicMeshRegistry
 from .lightfield import SplitSpaceSensor
+from .visual_dr import VisualDRCfg, VisualDRController
 
 
 def _np_array(value: Any, dtype: Any) -> np.ndarray:
@@ -45,6 +46,46 @@ def _aligned_array(shape: tuple[int, ...], dtype: Any) -> np.ndarray:
     storage = np.empty(nbytes + 2 * page, dtype=np.uint8)
     offset = (-storage.ctypes.data) % page
     return np.ndarray(shape, dtype=dtype, buffer=storage, offset=offset)
+
+
+def _apply_metal_sensor_post_dr(sensor: Any, clean: np.ndarray, n_cams: int) -> torch.Tensor:
+    """Run native sensor post-DR for either Metal sensor without overriding CUDA-only signatures."""
+    assert sensor.visual_dr is not None and sensor.out_obs_rgbd_np is not None
+    dr = sensor.visual_dr
+    obs = sensor.out_obs_rgbd_np[:n_cams]
+    en_photo = int(dr.cfg.enable_photometric_dr and dr.photo_params is not None)
+    en_depth = int(dr.cfg.enable_depth_dr and dr.depth_params is not None)
+    photo = (
+        _np_array(dr.photo_params[:n_cams], np.float32) if en_photo and dr.photo_params is not None else None
+    )
+    depth = (
+        _np_array(dr.depth_params[:n_cams], np.float32) if en_depth and dr.depth_params is not None else None
+    )
+    seeds = _np_array(dr.cam_base_seeds[:n_cams], np.uint64) if dr.cam_base_seeds is not None else None
+    frames = _np_array(dr.cam_frame_indices[:n_cams], np.uint32) if dr.cam_frame_indices is not None else None
+    with sensor._lock:
+        rc = sensor._native.lib.uniraster_metal_apply_sensor_dr_batch(
+            sensor._native.handle,
+            _ptr(clean),
+            _ptr(obs),
+            _ptr(photo) if photo is not None else None,
+            _ptr(depth) if depth is not None else None,
+            _ptr(seeds) if seeds is not None else None,
+            _ptr(frames) if frames is not None else None,
+            n_cams,
+            sensor.W,
+            sensor.H,
+            en_photo,
+            en_depth,
+            0,
+            int(dr.active_seed) & 0xFFFFFFFFFFFFFFFF,
+            int(dr.frame_idx) & 0xFFFFFFFF,
+        )
+        sensor._native.check(rc, "sensor post-DR")
+    dr.frame_idx += 1
+    if dr.cam_frame_indices is not None:
+        dr.cam_frame_indices[:n_cams].add_(1)
+    return torch.from_numpy(obs)
 
 
 class _MetalNative:
@@ -79,6 +120,22 @@ class _MetalNative:
             + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int]
         )
         self.lib.uniraster_metal_render_gbuffer_batch.restype = ctypes.c_int
+        self.lib.uniraster_metal_render_lightfield_dr_batch.argtypes = (
+            [ctypes.c_void_p] * 16
+            + [ctypes.c_int] * 8
+            + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        )
+        self.lib.uniraster_metal_render_lightfield_dr_batch.restype = ctypes.c_int
+        self.lib.uniraster_metal_render_gbuffer_dr_batch.argtypes = (
+            [ctypes.c_void_p] * 15
+            + [ctypes.c_int] * 7
+            + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int]
+        )
+        self.lib.uniraster_metal_render_gbuffer_dr_batch.restype = ctypes.c_int
+        self.lib.uniraster_metal_apply_sensor_dr_batch.argtypes = (
+            [ctypes.c_void_p] * 7 + [ctypes.c_int] * 6 + [ctypes.c_uint64, ctypes.c_uint32]
+        )
+        self.lib.uniraster_metal_apply_sensor_dr_batch.restype = ctypes.c_int
 
         shader_path = get_metal_source_dir() / "splitspace_kernels.metal"
         self.handle = self.lib.uniraster_metal_create(str(shader_path.resolve()).encode("utf-8"))
@@ -158,6 +215,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         self._has_user_dyn = dynamic_meshes is not None and dynamic_meshes.num_links > 0
         reg = dynamic_meshes if dynamic_meshes is not None else DynamicMeshRegistry()
         md = reg.build_dict()
+        self.link_names = list(reg.link_names)
         self.num_links = int(md["num_links"])
         self.V = int(md["num_verts"])
         self.T = int(md["num_tris"])
@@ -216,12 +274,35 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         self._dummy_lh_poses[:, :, 2] = -999999.0
         self._dummy_lh_poses[:, :, 6] = 1.0
         self.out_rgbd_np = _aligned_array((self.num_envs, self.H, self.W, 4), np.float16)
+        self.out_rgbd_f16 = torch.from_numpy(self.out_rgbd_np)
+        self.out_obs_rgbd_np: np.ndarray | None = None
+        self.out_obs_rgbd_f16: torch.Tensor | None = None
         self.out_rgb_u8_np: np.ndarray | None = None
         self.data = CameraDataCompat(
             output={},
             pos_w=torch.zeros((self.num_envs, 3), dtype=torch.float32),
             quat_w=torch.zeros((self.num_envs, 4), dtype=torch.float32),
         )
+        self.visual_dr: VisualDRController | None = None
+        eff_dr_cfg = cfg.visual_dr
+        if eff_dr_cfg is not None and eff_dr_cfg.enabled:
+            self.visual_dr = VisualDRController(
+                cfg=eff_dr_cfg,
+                num_cams=self.num_envs,
+                num_worlds=self.num_worlds,
+                cams_per_world=self.cams_per_world,
+                num_links=self.num_links,
+                link_names=self.link_names,
+                width=self.W,
+                height=self.H,
+                base_fov_deg=float(cfg.fov_deg),
+                max_depth_m=float(cfg.max_depth_m),
+                device=self.dev,
+            )
+            if eff_dr_cfg.has_sensor_post_dr:
+                self.out_obs_rgbd_np = _aligned_array((self.num_envs, self.H, self.W, 4), np.float16)
+                self.out_obs_rgbd_f16 = torch.from_numpy(self.out_obs_rgbd_np)
+            self._sync_camera_data_intrinsics()
 
     @property
     def device(self) -> str:
@@ -246,6 +327,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
         lh_poses_gpu: torch.Tensor | np.ndarray | None = None,
         rgbd: bool = True,
         cams_per_world: int | None = None,
+        apply_sensor_dr: bool = True,
     ) -> torch.Tensor:
         """Runs Metal compute with `[N,6]` cameras and optional `[N/K,L,7]` LH poses."""
         cam_np = _np_array(cam_deg_gpu, np.float32).reshape(-1, 6)
@@ -267,7 +349,7 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
             out_np = self.out_rgb_u8_np[:n_cams]
 
         with self._lock:
-            rc = self._native.lib.uniraster_metal_render_lightfield_batch(
+            common = (
                 self._native.handle,
                 _ptr(self.v_pos),
                 _ptr(self.v_nrm),
@@ -279,6 +361,8 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
                 _ptr(self.probes_rad),
                 _ptr(poses_np),
                 _ptr(cam_np),
+            )
+            tail = (
                 _ptr(out_np),
                 self.P,
                 self.S,
@@ -294,8 +378,39 @@ class MetalSplitSpaceSensor(SplitSpaceSensor):
                 int(rgbd),
                 k_cams,
             )
+            use_3d_dr = self.visual_dr is not None and self.visual_dr.cfg.has_kernel_3d_dr
+            if use_3d_dr:
+                dr = self.visual_dr
+                assert dr is not None
+                intr = _np_array(dr.cam_intrinsics[:n_cams], np.float32)
+                link = (
+                    _np_array(dr.link_mat_dr, np.float32) if has_dyn and dr.link_mat_dr is not None else None
+                )
+                light = (
+                    _np_array(dr.world_light_dr, np.float32)
+                    if has_dyn and dr.world_light_dr is not None
+                    else None
+                )
+                table = (
+                    _np_array(dr.world_table_dr, np.float32)
+                    if has_dyn and dr.world_table_dr is not None
+                    else None
+                )
+                rc = self._native.lib.uniraster_metal_render_lightfield_dr_batch(
+                    *common,
+                    _ptr(intr) if dr.cfg.has_cam_intrinsics_dr else None,
+                    _ptr(link) if link is not None else None,
+                    _ptr(light) if light is not None else None,
+                    _ptr(table) if table is not None else None,
+                    *tail,
+                )
+            else:
+                rc = self._native.lib.uniraster_metal_render_lightfield_batch(*common, *tail)
             self._native.check(rc, "lightfield render")
-        return torch.from_numpy(out_np)
+        result = torch.from_numpy(out_np)
+        if rgbd and apply_sensor_dr and self.visual_dr is not None and self.visual_dr.cfg.has_sensor_post_dr:
+            return _apply_metal_sensor_post_dr(self, out_np, n_cams)
+        return result
 
     # Existing callers use this name; dispatch goes to Metal on this subclass.
     render_raw_cuda = render_raw_metal
@@ -325,12 +440,16 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         exposure_scale: float = 0.96,
         cams_per_world: int = 1,
         device: str | torch.device = "metal",
+        *,
+        max_depth_m: float = 25.0,
+        visual_dr: VisualDRCfg | None = None,
     ) -> None:
         self.dev = torch.device("cpu")
         self._native = _MetalNative()
         self._lock = threading.Lock()
         self.device_name = self._native.device_name
         md = dynamic_meshes.build_dict()
+        self.link_names = list(dynamic_meshes.link_names)
         self.num_links = int(md["num_links"])
         self.V = int(md["num_verts"])
         self.T = int(md["num_tris"])
@@ -338,6 +457,8 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         self.fov_deg = float(fov_deg)
         self.exposure_scale = float(exposure_scale)
         self.cams_per_world = max(1, int(cams_per_world))
+        self.num_worlds = max(1, (self.max_envs + self.cams_per_world - 1) // self.cams_per_world)
+        self.max_depth_m = float(max_depth_m)
         self.bg_rgb = _np_array(bg_rgb_u8, np.uint8)
         self.bg_depth = _np_array(bg_depth_cm, np.float32)
         if self.bg_rgb.ndim != 4 or self.bg_rgb.shape[-1] != 3:
@@ -357,6 +478,25 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         self.bg_indices = np.zeros((self.max_envs,), dtype=np.int32)
         self.out_rgb_u8_np = np.empty((self.max_envs, self.H, self.W, 3), dtype=np.uint8)
         self.out_rgbd_np = np.empty((self.max_envs, self.H, self.W, 4), dtype=np.float16)
+        self.out_obs_rgbd_np: np.ndarray | None = None
+        self.visual_dr: VisualDRController | None = None
+        if visual_dr is not None and visual_dr.enabled:
+            self.visual_dr = VisualDRController(
+                cfg=visual_dr,
+                num_cams=self.max_envs,
+                num_worlds=self.num_worlds,
+                cams_per_world=self.cams_per_world,
+                num_links=self.num_links,
+                link_names=self.link_names,
+                width=self.W,
+                height=self.H,
+                base_fov_deg=self.fov_deg,
+                max_depth_m=self.max_depth_m,
+                device=self.dev,
+                allow_cam_geom_dr=False,
+            )
+            if visual_dr.has_sensor_post_dr:
+                self.out_obs_rgbd_np = _aligned_array((self.max_envs, self.H, self.W, 4), np.float16)
 
     def render(
         self,
@@ -364,6 +504,7 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
         cam_deg_gpu: torch.Tensor | np.ndarray,
         bg_indices_gpu: torch.Tensor | np.ndarray | None = None,
         rgbd: bool = True,
+        apply_sensor_dr: bool = True,
     ) -> torch.Tensor:
         cam_np = _np_array(cam_deg_gpu, np.float32).reshape(-1, 6)
         poses_np = _np_array(lh_poses_gpu, np.float32)
@@ -382,7 +523,7 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
             raise ValueError("Background indices must contain N values in [0, B).")
         out_np = self.out_rgbd_np[:n_cams] if rgbd else self.out_rgb_u8_np[:n_cams]
         with self._lock:
-            rc = self._native.lib.uniraster_metal_render_gbuffer_batch(
+            common = (
                 self._native.handle,
                 _ptr(self.v_pos),
                 _ptr(self.v_nrm),
@@ -394,6 +535,8 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
                 _ptr(poses_np),
                 _ptr(cam_np),
                 _ptr(bg_idx_np),
+            )
+            tail = (
                 _ptr(out_np),
                 n_cams,
                 self.B,
@@ -407,8 +550,30 @@ class MetalGBufferSplitSpaceSensor(GBufferSplitSpaceSensor):
                 int(rgbd),
                 self.cams_per_world,
             )
+            use_3d_dr = self.visual_dr is not None and self.visual_dr.cfg.has_kernel_3d_dr
+            if use_3d_dr:
+                dr = self.visual_dr
+                assert dr is not None
+                link = _np_array(dr.link_mat_dr, np.float32) if dr.link_mat_dr is not None else None
+                light = _np_array(dr.world_light_dr, np.float32) if dr.world_light_dr is not None else None
+                table = _np_array(dr.world_table_dr, np.float32) if dr.world_table_dr is not None else None
+                rc = self._native.lib.uniraster_metal_render_gbuffer_dr_batch(
+                    *common,
+                    _ptr(link) if link is not None else None,
+                    _ptr(light) if light is not None else None,
+                    _ptr(table) if table is not None else None,
+                    *tail,
+                )
+            else:
+                rc = self._native.lib.uniraster_metal_render_gbuffer_batch(*common, *tail)
             self._native.check(rc, "G-buffer render")
+        if rgbd and apply_sensor_dr and self.visual_dr is not None and self.visual_dr.cfg.has_sensor_post_dr:
+            return _apply_metal_sensor_post_dr(self, out_np, n_cams)
         return torch.from_numpy(out_np)
+
+    def reset(self, env_ids: Any = None, seed: int | None = None, *, cam_ids: Any = None) -> None:
+        if self.visual_dr is not None:
+            self.visual_dr.reset(env_ids=env_ids, seed=seed, cam_ids=cam_ids)
 
     def close(self) -> None:
         self._native.close()

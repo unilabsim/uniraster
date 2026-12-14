@@ -18,6 +18,7 @@ from .config import CameraDataCompat, SplitSpaceCameraCfg
 from .constants import CUDA_MAX_GRID_Y, MAX_TILE_TRIS, TILE_SZ
 from .geometry import DynamicMeshRegistry
 from .transforms import quat_mul_wxyz, quat_rotate_wxyz
+from .visual_dr import VisualDRController
 
 # An optical axis within this cosine of vertical is treated as exactly vertical.
 # Below it the generic yaw and roll are read from vectors shorter than 1e-4 and
@@ -85,6 +86,18 @@ class SplitSpaceSensor:
             + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         )
         self._fn.restype = ctypes.c_int
+        self._fn_dr = self.lib.uniraster_cuda_render_lightfield_dr_batch
+        self._fn_dr.argtypes = (
+            [ctypes.c_void_p] * 20
+            + [ctypes.c_int] * 8
+            + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        )
+        self._fn_dr.restype = ctypes.c_int
+        self._fn_sensor_dr = self.lib.uniraster_cuda_apply_sensor_dr_batch
+        self._fn_sensor_dr.argtypes = (
+            [ctypes.c_void_p] * 6 + [ctypes.c_int] * 7 + [ctypes.c_uint64, ctypes.c_uint32, ctypes.c_void_p]
+        )
+        self._fn_sensor_dr.restype = ctypes.c_int
         self.lib.uniraster_cuda_create_rgb_texture.argtypes = [
             ctypes.c_void_p,
             ctypes.c_int,
@@ -99,6 +112,7 @@ class SplitSpaceSensor:
         self._has_user_dyn = dynamic_meshes is not None and dynamic_meshes.num_links > 0
         reg = dynamic_meshes if dynamic_meshes is not None else DynamicMeshRegistry()
         md = reg.build_dict()
+        self.link_names = list(reg.link_names)
 
         self.num_links = int(md["num_links"])
         self.V = int(md["num_verts"])
@@ -220,6 +234,7 @@ class SplitSpaceSensor:
             self.out_rgbd_f16 = torch.empty(
                 (self.num_envs, self.H, self.W, 4), dtype=torch.float16, device=self.dev
             )
+            self.out_obs_rgbd_f16: torch.Tensor | None = None
             self.out_rgb_u8: torch.Tensor | None = None
 
             self._dummy_lh_poses = torch.zeros(
@@ -233,6 +248,41 @@ class SplitSpaceSensor:
                 pos_w=torch.zeros((self.num_envs, 3), dtype=torch.float32, device=self.dev),
                 quat_w=torch.zeros((self.num_envs, 4), dtype=torch.float32, device=self.dev),
             )
+
+            self.visual_dr: VisualDRController | None = None
+            eff_dr_cfg = cfg.visual_dr
+            if eff_dr_cfg is not None and eff_dr_cfg.enabled:
+                self.visual_dr = VisualDRController(
+                    cfg=eff_dr_cfg,
+                    num_cams=self.num_envs,
+                    num_worlds=self.num_worlds,
+                    cams_per_world=self.cams_per_world,
+                    num_links=self.num_links,
+                    link_names=self.link_names,
+                    width=self.W,
+                    height=self.H,
+                    base_fov_deg=float(cfg.fov_deg),
+                    max_depth_m=float(cfg.max_depth_m),
+                    device=self.dev,
+                )
+                if eff_dr_cfg.has_sensor_post_dr:
+                    self.out_obs_rgbd_f16 = torch.empty(
+                        (self.num_envs, self.H, self.W, 4), dtype=torch.float16, device=self.dev
+                    )
+                self._sync_camera_data_intrinsics()
+
+    def _sync_camera_data_intrinsics(self) -> None:
+        if self.visual_dr is not None:
+            self.data.focal_px = self.visual_dr.cam_intrinsics[:, 0]
+            self.data.principal_point_px = self.visual_dr.cam_intrinsics[:, 1:3]
+            self.data.fov_deg = self.visual_dr.fov_deg_eff
+            self.data.intrinsic_matrices = self.visual_dr.build_intrinsic_matrices()
+
+    def reset(self, env_ids: Any = None, seed: int | None = None, *, cam_ids: Any = None) -> None:
+        """Resample episode-constant DR for selected world or camera indices."""
+        if self.visual_dr is not None:
+            self.visual_dr.reset(env_ids=env_ids, seed=seed, cam_ids=cam_ids)
+            self._sync_camera_data_intrinsics()
 
     @property
     def device(self) -> str:
@@ -268,8 +318,17 @@ class SplitSpaceSensor:
         """
         pos_loc = base_pos_w - env_origins if env_origins is not None else base_pos_w
         q_base = F.normalize(base_quat_wxyz, dim=-1)
-        cam_pos_m = pos_loc + quat_rotate_wxyz(q_base, self._offset_pos.expand_as(pos_loc))
-        cam_q = F.normalize(quat_mul_wxyz(q_base, self._offset_quat.expand_as(q_base)), dim=-1)
+        n = pos_loc.shape[0]
+        if self.visual_dr is not None and self.visual_dr.cfg.has_cam_extrinsics_dr:
+            off_pos = self._offset_pos + self.visual_dr.ext_pos_delta_m[:n]
+            off_quat = F.normalize(
+                quat_mul_wxyz(self._offset_quat.expand(n, 4), self.visual_dr.ext_quat_delta[:n]), dim=-1
+            )
+        else:
+            off_pos = self._offset_pos.expand_as(pos_loc)
+            off_quat = self._offset_quat.expand_as(q_base)
+        cam_pos_m = pos_loc + quat_rotate_wxyz(q_base, off_pos)
+        cam_q = F.normalize(quat_mul_wxyz(q_base, off_quat), dim=-1)
 
         self.data.pos_w = cam_pos_m + (env_origins if env_origins is not None else 0.0)
         self.data.quat_w = cam_q
@@ -338,12 +397,49 @@ class SplitSpaceSensor:
             dim=-1,
         ).contiguous()
 
+    def _apply_sensor_post_dr(self, clean_rgbd: torch.Tensor, stream: int) -> torch.Tensor:
+        assert self.visual_dr is not None and self.visual_dr.cfg.has_sensor_post_dr
+        n_cams = int(clean_rgbd.shape[0])
+        assert self.out_obs_rgbd_f16 is not None
+        obs_buf = self.out_obs_rgbd_f16[:n_cams]
+        dr = self.visual_dr
+        cfg_dr = dr.cfg
+        en_photo = int(cfg_dr.enable_photometric_dr and dr.photo_params is not None)
+        en_depth = int(cfg_dr.enable_depth_dr and dr.depth_params is not None)
+        for s in range(0, n_cams, CUDA_MAX_GRID_Y):
+            e = min(n_cams, s + CUDA_MAX_GRID_Y)
+            err = self._fn_sensor_dr(
+                clean_rgbd[s:e].data_ptr(),
+                obs_buf[s:e].data_ptr(),
+                dr.photo_params[s:e].data_ptr() if en_photo and dr.photo_params is not None else 0,
+                dr.depth_params[s:e].data_ptr() if en_depth and dr.depth_params is not None else 0,
+                dr.cam_base_seeds[s:e].data_ptr() if dr.cam_base_seeds is not None else 0,
+                dr.cam_frame_indices[s:e].data_ptr() if dr.cam_frame_indices is not None else 0,
+                e - s,
+                self.W,
+                self.H,
+                en_photo,
+                en_depth,
+                int(cfg_dr.needs_halo_tile),
+                s,
+                int(dr.active_seed) & 0xFFFFFFFFFFFFFFFF,
+                int(dr.frame_idx) & 0xFFFFFFFF,
+                stream,
+            )
+            if err != 0:
+                raise RuntimeError(f"UniRaster sensor post-DR CUDA kernel failed with cudaError_t={err}")
+        dr.frame_idx += 1
+        if dr.cam_frame_indices is not None:
+            dr.cam_frame_indices[:n_cams].add_(1)
+        return obs_buf
+
     def render_raw_cuda(
         self,
         cam_deg_gpu: torch.Tensor,
         lh_poses_gpu: torch.Tensor | None = None,
         rgbd: bool = True,
         cams_per_world: int | None = None,
+        apply_sensor_dr: bool = True,
     ) -> torch.Tensor:
         """Launch CUDA with `[N_cams, 6]` cameras and `[N_worlds, L, 7]` link poses."""
         n_cams = int(cam_deg_gpu.shape[0])
@@ -383,48 +479,13 @@ class SplitSpaceSensor:
             else self._scratch_cams
         )
 
-        if n_cams <= step:
-            err = self._fn(
-                self.v_pos.data_ptr(),
-                self.v_nrm.data_ptr(),
-                self.v_col.data_ptr(),
-                self.v_link.data_ptr(),
-                self.tris.data_ptr(),
-                self.probes_pos.data_ptr(),
-                self.probes_rgb.data_ptr(),
-                self.probes_rad.data_ptr(),
-                self._rgb_texture,
-                poses_buf.data_ptr(),
-                cam_ctg.data_ptr(),
-                self.cam_scratch.data_ptr(),
-                self.pv_scratch.data_ptr(),
-                self.tile_counts.data_ptr(),
-                self.tile_lists.data_ptr(),
-                out_buf.data_ptr(),
-                self.P,
-                self.S,
-                n_cams,
-                v_cnt,
-                t_cnt,
-                self.num_links,
-                self.W,
-                self.H,
-                float(self.cfg.fov_deg),
-                float(self.cfg.exposure_scale),
-                1 if self.cfg.contact_shadow else 0,
-                1 if rgbd else 0,
-                k_cams,
-                stream,
-            )
-            if err != 0:
-                raise RuntimeError(f"UniRaster SplitSpace CUDA kernel failed with cudaError_t={err}")
-            return out_buf
-
+        use_3d_dr = self.visual_dr is not None and self.visual_dr.cfg.has_kernel_3d_dr
         for s in range(0, n_cams, step):
             e = min(n_cams, s + step)
             chunk_n = e - s
-            poses_chunk = poses_buf[s // k_cams : (e + k_cams - 1) // k_cams] if has_dyn else poses_buf
-            err = self._fn(
+            w_s, w_e = s // k_cams, (e + k_cams - 1) // k_cams
+            poses_chunk = poses_buf[w_s:w_e] if has_dyn else poses_buf
+            common = (
                 self.v_pos.data_ptr(),
                 self.v_nrm.data_ptr(),
                 self.v_col.data_ptr(),
@@ -436,6 +497,8 @@ class SplitSpaceSensor:
                 self._rgb_texture,
                 poses_chunk.data_ptr(),
                 cam_ctg[s:e].data_ptr(),
+            )
+            tail = (
                 self.cam_scratch.data_ptr(),
                 self.pv_scratch.data_ptr(),
                 self.tile_counts.data_ptr(),
@@ -451,13 +514,29 @@ class SplitSpaceSensor:
                 self.H,
                 float(self.cfg.fov_deg),
                 float(self.cfg.exposure_scale),
-                1 if self.cfg.contact_shadow else 0,
-                1 if rgbd else 0,
+                int(self.cfg.contact_shadow),
+                int(rgbd),
                 k_cams,
                 stream,
             )
+            if use_3d_dr:
+                dr = self.visual_dr
+                assert dr is not None
+                err = self._fn_dr(
+                    *common,
+                    dr.cam_intrinsics[s:e].data_ptr() if dr.cfg.has_cam_intrinsics_dr else 0,
+                    dr.link_mat_dr[w_s:w_e].data_ptr() if has_dyn and dr.link_mat_dr is not None else 0,
+                    dr.world_light_dr[w_s:w_e].data_ptr() if has_dyn and dr.world_light_dr is not None else 0,
+                    dr.world_table_dr[w_s:w_e].data_ptr() if has_dyn and dr.world_table_dr is not None else 0,
+                    *tail,
+                )
+            else:
+                err = self._fn(*common, *tail)
             if err != 0:
                 raise RuntimeError(f"UniRaster SplitSpace CUDA kernel failed with cudaError_t={err}")
+
+        if rgbd and apply_sensor_dr and self.visual_dr is not None and self.visual_dr.cfg.has_sensor_post_dr:
+            return self._apply_sensor_post_dr(out_buf, stream)
         return out_buf
 
     def render_from_isaac_states(
@@ -483,13 +562,27 @@ class SplitSpaceSensor:
                 dynamic_link_states_w[:, : self.num_links, :7], w_origins
             )
 
-        out_buf = self.render_raw_cuda(
+        obs_buf = self.render_raw_cuda(
             cam_deg, lh_poses_gpu=lh_poses, rgbd=True, cams_per_world=cams_per_world
         )
-        rgb = out_buf[..., :3]
-        depth = out_buf[..., 3:4].clamp(0.0, float(self.cfg.max_depth_m))
-        self.data.output = {"rgb": rgb, "distance_to_image_plane": depth, "rgbd": out_buf}
-        return out_buf
+        n_cams = int(cam_deg.shape[0])
+        clean_buf = self.out_rgbd_f16[:n_cams]
+        obs_rgb = obs_buf[..., :3]
+        obs_depth = obs_buf[..., 3:4].clamp(0.0, float(self.cfg.max_depth_m))
+        if obs_buf.data_ptr() == clean_buf.data_ptr():
+            clean_rgb, clean_depth = obs_rgb, obs_depth
+        else:
+            clean_rgb = clean_buf[..., :3]
+            clean_depth = clean_buf[..., 3:4].clamp(0.0, float(self.cfg.max_depth_m))
+        self.data.output = {
+            "rgb": obs_rgb,
+            "distance_to_image_plane": obs_depth,
+            "rgbd": obs_buf,
+            "clean_rgb": clean_rgb,
+            "clean_depth": clean_depth,
+            "clean_rgbd": clean_buf,
+        }
+        return obs_buf
 
     def query_esdf_clearance_m(
         self,

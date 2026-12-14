@@ -28,6 +28,7 @@ static constexpr uint kTileSize = 16;
     id<MTLComputePipelineState> _rasterLightfield;
     id<MTLComputePipelineState> _selectLightfieldProbes;
     id<MTLComputePipelineState> _rasterStaticLightfield;
+    id<MTLComputePipelineState> _applySensorDR;
     id<MTLBuffer> _staticProbesPos;
     id<MTLBuffer> _staticProbesRGB;
     id<MTLBuffer> _staticProbesRad;
@@ -41,11 +42,22 @@ static constexpr uint kTileSize = 16;
     const void* _staticProbesRadSource;
     const void* _staticOutputSource;
     int _staticP, _staticS, _staticN, _staticW, _staticH, _staticMode;
+    const float* _camIntrinsicsDR;
+    const float* _linkMatDR;
+    const float* _worldLightDR;
+    const float* _worldTableDR;
+    bool _use3DDR;
     NSString* _deviceName;
     std::string _lastError;
     double _lastGpuTimeMs;
 }
 - (BOOL)initialize:(const char*)shaderPath;
+- (void)set3DRIntrinsics:(const float*)intrinsics linkMat:(const float*)linkMat
+    worldLight:(const float*)worldLight worldTable:(const float*)worldTable enabled:(BOOL)enabled;
+- (int)applySensorDR:(const void*)clean out:(void*)out photo:(const float*)photo depth:(const float*)depth
+    baseSeeds:(const uint64_t*)baseSeeds frameIndices:(const uint32_t*)frameIndices nCams:(int)N_cams
+    W:(int)W H:(int)H enablePhoto:(int)enablePhoto enableDepth:(int)enableDepth
+    camOffset:(int)camOffset fallbackSeed:(uint64_t)fallbackSeed fallbackFrame:(uint32_t)fallbackFrame;
 - (int)renderStaticLightfield:(const float*)probes_pos_cm
                     probesRGB:(const uint8_t*)probes_rgb
                     probesRad:(const float*)probes_rad_cm
@@ -157,6 +169,7 @@ static constexpr uint kTileSize = 16;
             {@"uniraster_raster_lightfield_tiles", &_rasterLightfield},
             {@"uniraster_select_lightfield_probes", &_selectLightfieldProbes},
             {@"uniraster_raster_static_lightfield", &_rasterStaticLightfield},
+            {@"uniraster_apply_sensor_dr", &_applySensorDR},
         };
         for (const auto& desc : descs) {
             id<MTLFunction> function = [library newFunctionWithName:desc.name];
@@ -173,6 +186,15 @@ static constexpr uint kTileSize = 16;
         }
         return YES;
     }
+}
+
+- (void)set3DRIntrinsics:(const float*)intrinsics linkMat:(const float*)linkMat
+    worldLight:(const float*)worldLight worldTable:(const float*)worldTable enabled:(BOOL)enabled {
+    _camIntrinsicsDR = intrinsics;
+    _linkMatDR = linkMat;
+    _worldLightDR = worldLight;
+    _worldTableDR = worldTable;
+    _use3DDR = enabled;
 }
 
 - (id<MTLBuffer>)inputBuffer:(const void*)bytes length:(size_t)length {
@@ -236,6 +258,13 @@ static constexpr uint kTileSize = 16;
     [encoder setBytes:&W length:sizeof(W) atIndex:4];
     [encoder setBytes:&fov_deg length:sizeof(fov_deg) atIndex:5];
     [encoder setBytes:&cams_per_world length:sizeof(cams_per_world) atIndex:6];
+    [encoder setBytes:&H length:sizeof(H) atIndex:7];
+    id<MTLBuffer> bIntrinsics = [self inputBuffer:_camIntrinsicsDR length:_use3DDR ? size_t(N_cams) * 3 * sizeof(float) : 0];
+    const int n_worlds = (N_cams + cams_per_world - 1) / cams_per_world;
+    id<MTLBuffer> bLinkMat = [self inputBuffer:_linkMatDR length:_linkMatDR ? size_t(n_worlds) * L * 4 * sizeof(float) : 0];
+    id<MTLBuffer> bWorldLight = [self inputBuffer:_worldLightDR length:_worldLightDR ? size_t(n_worlds) * 4 * sizeof(float) : 0];
+    [self setBuffer:(_camIntrinsicsDR ? bIntrinsics : nil) at:8 encoder:encoder];
+    [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:9];
     [encoder dispatchThreads:MTLSizeMake(N_cams, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
 
     if (V > 0 && T > 0) {
@@ -260,6 +289,9 @@ static constexpr uint kTileSize = 16;
             [encoder setBytes:&W length:sizeof(W) atIndex:14];
             [encoder setBytes:&H length:sizeof(H) atIndex:15];
             [encoder setBytes:&exp_scale length:sizeof(exp_scale) atIndex:16];
+            [self setBuffer:(_linkMatDR ? bLinkMat : nil) at:19 encoder:encoder];
+            [self setBuffer:(_worldLightDR ? bWorldLight : nil) at:20 encoder:encoder];
+            [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:21];
             [encoder setBytes:&tiles_x length:sizeof(tiles_x) atIndex:17];
             [encoder setBytes:&tiles_y length:sizeof(tiles_y) atIndex:18];
             [encoder dispatchThreads:MTLSizeMake(T, N_cams, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -278,6 +310,9 @@ static constexpr uint kTileSize = 16;
             [encoder setBytes:&W length:sizeof(W) atIndex:10];
             [encoder setBytes:&H length:sizeof(H) atIndex:11];
             [encoder setBytes:&exp_scale length:sizeof(exp_scale) atIndex:12];
+            [self setBuffer:(_linkMatDR ? bLinkMat : nil) at:13 encoder:encoder];
+            [self setBuffer:(_worldLightDR ? bWorldLight : nil) at:14 encoder:encoder];
+            [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:15];
             [encoder dispatchThreads:MTLSizeMake(V, N_cams, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
 
             [encoder setComputePipelineState:_binTriangles];
@@ -367,6 +402,10 @@ static constexpr uint kTileSize = 16;
         [encoder setBytes:&W length:sizeof(W) atIndex:4];
         [encoder setBytes:&fov_deg length:sizeof(fov_deg) atIndex:5];
         [encoder setBytes:&k_cams length:sizeof(k_cams) atIndex:6];
+        [encoder setBytes:&H length:sizeof(H) atIndex:7];
+        id<MTLBuffer> bIntrinsics = [self inputBuffer:_camIntrinsicsDR length:_use3DDR ? size_t(N_cams) * 3 * sizeof(float) : 0];
+        [self setBuffer:(_camIntrinsicsDR ? bIntrinsics : nil) at:8 encoder:encoder];
+        [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:9];
         [encoder dispatchThreads:MTLSizeMake(N_cams, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
 
         [encoder setComputePipelineState:_selectLightfieldProbes];
@@ -491,6 +530,9 @@ static constexpr uint kTileSize = 16;
         [encoder setBytes:&tiles_y length:sizeof(tiles_y) atIndex:19];
         [encoder setBytes:&shadow_mode length:sizeof(shadow_mode) atIndex:20];
         [encoder setBytes:&mode length:sizeof(mode) atIndex:21];
+        id<MTLBuffer> bWorldTable = [self inputBuffer:_worldTableDR length:_worldTableDR ? size_t(n_worlds) * 8 * sizeof(float) : 0];
+        [self setBuffer:(_worldTableDR ? bWorldTable : nil) at:22 encoder:encoder];
+        [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:23];
         [encoder dispatchThreadgroups:MTLSizeMake(num_tiles, N_cams, 1)
                 threadsPerThreadgroup:MTLSizeMake(kTileSize, kTileSize, 1)];
         [encoder endEncoding];
@@ -577,10 +619,45 @@ static constexpr uint kTileSize = 16;
         [encoder setBytes:&tiles_x length:sizeof(tiles_x) atIndex:15];
         [encoder setBytes:&tiles_y length:sizeof(tiles_y) atIndex:16];
         [encoder setBytes:&mode length:sizeof(mode) atIndex:17];
+        id<MTLBuffer> bWorldTable = [self inputBuffer:_worldTableDR length:_worldTableDR ? size_t(n_worlds) * 8 * sizeof(float) : 0];
+        [self setBuffer:(_worldTableDR ? bWorldTable : nil) at:18 encoder:encoder];
+        [encoder setBytes:&_use3DDR length:sizeof(_use3DDR) atIndex:19];
         [encoder dispatchThreadgroups:MTLSizeMake(num_tiles, N_cams, 1)
                 threadsPerThreadgroup:MTLSizeMake(kTileSize, kTileSize, 1)];
         [encoder endEncoding];
         return [self finishCommand:command output:bOutput destination:out_frames bytes:out_bytes];
+    }
+}
+
+- (int)applySensorDR:(const void*)clean out:(void*)out photo:(const float*)photo depth:(const float*)depth
+    baseSeeds:(const uint64_t*)baseSeeds frameIndices:(const uint32_t*)frameIndices nCams:(int)N_cams
+    W:(int)W H:(int)H enablePhoto:(int)enablePhoto enableDepth:(int)enableDepth
+    camOffset:(int)camOffset fallbackSeed:(uint64_t)fallbackSeed fallbackFrame:(uint32_t)fallbackFrame {
+    @autoreleasepool {
+        if (!_applySensorDR || !clean || !out || N_cams <= 0 || W <= 0 || H <= 0) return 1;
+        const size_t imageBytes = size_t(N_cams) * H * W * 4 * sizeof(uint16_t);
+        id<MTLBuffer> bClean = [self inputBuffer:clean length:imageBytes];
+        id<MTLBuffer> bObs = [_device newBufferWithLength:imageBytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bPhoto = [self inputBuffer:photo length:photo ? size_t(N_cams) * 12 * sizeof(float) : 0];
+        id<MTLBuffer> bDepth = [self inputBuffer:depth length:depth ? size_t(N_cams) * 8 * sizeof(float) : 0];
+        id<MTLBuffer> bSeeds = [self inputBuffer:baseSeeds length:baseSeeds ? size_t(N_cams) * sizeof(uint64_t) : 0];
+        id<MTLBuffer> bFrames = [self inputBuffer:frameIndices length:frameIndices ? size_t(N_cams) * sizeof(uint32_t) : 0];
+        id<MTLCommandBuffer> command = [_queue commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+        [encoder setComputePipelineState:_applySensorDR];
+        [self setBuffer:bClean at:0 encoder:encoder]; [self setBuffer:bObs at:1 encoder:encoder];
+        [self setBuffer:bPhoto at:2 encoder:encoder]; [self setBuffer:bDepth at:3 encoder:encoder];
+        [self setBuffer:bSeeds at:4 encoder:encoder]; [self setBuffer:bFrames at:5 encoder:encoder];
+        [encoder setBytes:&N_cams length:sizeof(N_cams) atIndex:6];
+        [encoder setBytes:&W length:sizeof(W) atIndex:7]; [encoder setBytes:&H length:sizeof(H) atIndex:8];
+        [encoder setBytes:&enablePhoto length:sizeof(enablePhoto) atIndex:9];
+        [encoder setBytes:&enableDepth length:sizeof(enableDepth) atIndex:10];
+        [encoder setBytes:&camOffset length:sizeof(camOffset) atIndex:11];
+        [encoder setBytes:&fallbackSeed length:sizeof(fallbackSeed) atIndex:12];
+        [encoder setBytes:&fallbackFrame length:sizeof(fallbackFrame) atIndex:13];
+        [encoder dispatchThreads:MTLSizeMake(W, H, N_cams) threadsPerThreadgroup:MTLSizeMake(kTileSize, kTileSize, 1)];
+        [encoder endEncoding];
+        return [self finishCommand:command output:bObs destination:out bytes:imageBytes];
     }
 }
 
@@ -657,4 +734,51 @@ int uniraster_metal_render_gbuffer_batch(
     return [(__bridge UniRasterMetalImpl*)renderer renderGBuffer:v_pos vNrm:v_nrm vCol:v_col vLink:v_link
         tris:tris bgRGB:bg_rgb bgDepth:bg_depth_cm poses:poses camDeg:cam_deg bgIndices:bg_indices out:out_frames
         nCams:N_cams B:B_bg V:V T:T L:L W:W H:H fov:fov_deg exposure:exp_scale mode:mode camsPerWorld:cams_per_world];
+}
+
+
+int uniraster_metal_render_lightfield_dr_batch(
+    UniRasterMetalRenderer renderer, const float* v_pos, const float* v_nrm, const float* v_col,
+    const int* v_link, const int* tris, const float* probes_pos_cm, const uint8_t* probes_rgb,
+    const float* probes_rad_cm, const float* poses, const float* cam_deg, const float* cam_intrinsics,
+    const float* link_mat, const float* world_light, const float* world_table, void* out_frames,
+    int P, int S, int N_cams, int V, int T, int L, int W, int H, float fov_deg,
+    float exp_scale, int shadow_mode, int mode, int cams_per_world) {
+    if (!renderer) return 1;
+    UniRasterMetalImpl* impl = (__bridge UniRasterMetalImpl*)renderer;
+    [impl set3DRIntrinsics:cam_intrinsics linkMat:link_mat worldLight:world_light worldTable:world_table enabled:YES];
+    int rc = uniraster_metal_render_lightfield_batch(renderer, v_pos, v_nrm, v_col, v_link, tris,
+        probes_pos_cm, probes_rgb, probes_rad_cm, poses, cam_deg, out_frames, P, S, N_cams, V, T, L,
+        W, H, fov_deg, exp_scale, shadow_mode, mode, cams_per_world);
+    [impl set3DRIntrinsics:nullptr linkMat:nullptr worldLight:nullptr worldTable:nullptr enabled:NO];
+    return rc;
+}
+
+int uniraster_metal_render_gbuffer_dr_batch(
+    UniRasterMetalRenderer renderer, const float* v_pos, const float* v_nrm, const float* v_col,
+    const int* v_link, const int* tris, const uint8_t* bg_rgb, const float* bg_depth_cm,
+    const float* poses, const float* cam_deg, const int* bg_indices, const float* link_mat,
+    const float* world_light, const float* world_table, void* out_frames,
+    int N_cams, int B_bg, int V, int T, int L, int W, int H, float fov_deg, float exp_scale,
+    int mode, int cams_per_world) {
+    if (!renderer) return 1;
+    UniRasterMetalImpl* impl = (__bridge UniRasterMetalImpl*)renderer;
+    [impl set3DRIntrinsics:nullptr linkMat:link_mat worldLight:world_light worldTable:world_table enabled:YES];
+    int rc = uniraster_metal_render_gbuffer_batch(renderer, v_pos, v_nrm, v_col, v_link, tris,
+        bg_rgb, bg_depth_cm, poses, cam_deg, bg_indices, out_frames, N_cams, B_bg, V, T, L,
+        W, H, fov_deg, exp_scale, mode, cams_per_world);
+    [impl set3DRIntrinsics:nullptr linkMat:nullptr worldLight:nullptr worldTable:nullptr enabled:NO];
+    return rc;
+}
+
+int uniraster_metal_apply_sensor_dr_batch(
+    UniRasterMetalRenderer renderer, const void* clean, void* out, const float* photo,
+    const float* depth, const uint64_t* base_seeds, const uint32_t* frame_indices,
+    int N_cams, int W, int H, int enable_photo, int enable_depth, int cam_offset,
+    uint64_t fallback_seed, uint32_t fallback_frame) {
+    if (!renderer) return 1;
+    return [(__bridge UniRasterMetalImpl*)renderer applySensorDR:clean out:out photo:photo depth:depth
+        baseSeeds:base_seeds frameIndices:frame_indices nCams:N_cams W:W H:H
+        enablePhoto:enable_photo enableDepth:enable_depth camOffset:cam_offset
+        fallbackSeed:fallback_seed fallbackFrame:fallback_frame];
 }

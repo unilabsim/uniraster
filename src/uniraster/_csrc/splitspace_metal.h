@@ -77,3 +77,29 @@ UNIRASTER_METAL_API int uniraster_metal_render_gbuffer_batch(
     int mode,
     int cams_per_world
 );
+
+
+UNIRASTER_METAL_API int uniraster_metal_render_lightfield_dr_batch(
+    UniRasterMetalRenderer renderer, const float* v_pos, const float* v_nrm, const float* v_col,
+    const int* v_link, const int* tris, const float* probes_pos_cm, const uint8_t* probes_rgb,
+    const float* probes_rad_cm, const float* poses, const float* cam_deg, const float* cam_intrinsics,
+    const float* link_mat, const float* world_light, const float* world_table, void* out_frames,
+    int P, int S, int N_cams, int V, int T, int L, int W, int H, float fov_deg,
+    float exp_scale, int shadow_mode, int mode, int cams_per_world
+);
+
+UNIRASTER_METAL_API int uniraster_metal_render_gbuffer_dr_batch(
+    UniRasterMetalRenderer renderer, const float* v_pos, const float* v_nrm, const float* v_col,
+    const int* v_link, const int* tris, const uint8_t* bg_rgb, const float* bg_depth_cm,
+    const float* poses, const float* cam_deg, const int* bg_indices, const float* link_mat,
+    const float* world_light, const float* world_table, void* out_frames,
+    int N_cams, int B_bg, int V, int T, int L, int W, int H, float fov_deg, float exp_scale,
+    int mode, int cams_per_world
+);
+
+UNIRASTER_METAL_API int uniraster_metal_apply_sensor_dr_batch(
+    UniRasterMetalRenderer renderer, const void* clean, void* out, const float* photo,
+    const float* depth, const uint64_t* base_seeds, const uint32_t* frame_indices,
+    int N_cams, int W, int H, int enable_photo, int enable_depth, int cam_offset,
+    uint64_t fallback_seed, uint32_t fallback_frame
+);

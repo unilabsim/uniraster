@@ -75,7 +75,9 @@ __global__ void k_build_cameras(
     int N_cams,
     int W,
     float fov_deg,
-    int cams_per_world
+    int cams_per_world,
+    int H,
+    const float* __restrict__ cam_intrinsics_dr
 ) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= N_cams) return;
@@ -90,12 +92,12 @@ __global__ void k_build_cameras(
     oc.eye[0] = c[0];
     oc.eye[1] = c[1];
     oc.eye[2] = c[2];
-    oc.pad0 = 0.0f;
+    oc.cx = 0.5f * float(W);
 
     oc.fwd[0] = cp * cy;
     oc.fwd[1] = cp * sy;
     oc.fwd[2] = sp;
-    oc.pad1 = 0.0f;
+    oc.cy = 0.5f * float(H);
 
     oc.right[0] = sr * sp * cy - cr * sy;
     oc.right[1] = sr * sp * sy + cr * cy;
@@ -107,6 +109,11 @@ __global__ void k_build_cameras(
     oc.up[2] = cr * cp;
 
     oc.focal = 0.5f * float(W) / tanf(0.5f * fov_deg * deg2rad);
+    if (cam_intrinsics_dr != nullptr) {
+        oc.focal = cam_intrinsics_dr[i * 3];
+        oc.cx = cam_intrinsics_dr[i * 3 + 1];
+        oc.cy = cam_intrinsics_dr[i * 3 + 2];
+    }
     oc.bg_idx = bg_indices ? bg_indices[i] : 0;
     oc.world_idx = (cams_per_world > 1) ? (i / cams_per_world) : i;
     oc.pad3[0] = 0;
@@ -125,7 +132,9 @@ __device__ __forceinline__ UniRasterProjVert project_and_shade_vertex(
     int L,
     int W,
     int H,
-    float exp_scale
+    float exp_scale,
+    const float* __restrict__ link_mat_dr = nullptr,
+    const float* __restrict__ world_light_dr = nullptr
 ) {
     int world_i = cam.world_idx;
     int lid = v_link[vid];
@@ -152,8 +161,8 @@ __device__ __forceinline__ UniRasterProjVert project_and_shade_vertex(
     if (z_cm > 1.2f) {
         float inv_z = 1.0f / z_cm;
         pv.inv_z = inv_z;
-        pv.sx = 0.5f * float(W) + cam.focal * f3_dot(rel, right) * inv_z;
-        pv.sy = 0.5f * float(H) - cam.focal * f3_dot(rel, up) * inv_z;
+        pv.sx = cam.cx + cam.focal * f3_dot(rel, right) * inv_z;
+        pv.sy = cam.cy - cam.focal * f3_dot(rel, up) * inv_z;
     } else {
         pv.inv_z = 0.0f;
         pv.sx = -1e5f;
@@ -177,6 +186,18 @@ __device__ __forceinline__ UniRasterProjVert project_and_shade_vertex(
         pv.pad = -2.0f;
         return pv;
     }
+    if (link_mat_dr != nullptr) {
+        const float* lm = link_mat_dr + (size_t(world_i) * L + lid) * 4;
+        float mw = lm[3];
+        if (mw >= 0.0f) {
+            base_c = make_float3(fminf(fmaxf(lm[0], 0.0f), 1.0f), fminf(fmaxf(lm[1], 0.0f), 1.0f), fminf(fmaxf(lm[2], 0.0f), 1.0f));
+            if (rough >= 0.0f) rough = fminf(fmaxf(mw, 0.03f), 0.98f);
+        } else {
+            base_c = make_float3(fminf(fmaxf(base_c.x * lm[0], 0.0f), 1.0f), fminf(fmaxf(base_c.y * lm[1], 0.0f), 1.0f), fminf(fmaxf(base_c.z * lm[2], 0.0f), 1.0f));
+            if (rough >= 0.0f) rough = fminf(fmaxf(rough + (-mw - 1.0f), 0.03f), 0.98f);
+        }
+    }
+
     if (rough < 0.0f) {
         // Pre-baked unlit sRGB vertex color path
         pv.r = fminf(fmaxf(base_c.x, 0.0f), 1.0f);
@@ -187,6 +208,12 @@ __device__ __forceinline__ UniRasterProjVert project_and_shade_vertex(
     }
 
     float3 l_sun = f3_norm(make_float3(-0.48f, -0.36f, 0.80f));
+    float exp_eff = exp_scale;
+    if (world_light_dr != nullptr) {
+        const float* wl = world_light_dr + size_t(world_i) * 4;
+        l_sun = f3_norm(make_float3(wl[0], wl[1], wl[2]));
+        exp_eff *= wl[3];
+    }
     float3 l_fill = f3_norm(make_float3(0.42f, 0.55f, 0.72f));
 
     float ndl1 = fmaxf(f3_dot(wn, l_sun), 0.0f);
@@ -209,9 +236,9 @@ __device__ __forceinline__ UniRasterProjVert project_and_shade_vertex(
     float lin_g = base_c.y * (amb.y + diff1 * 1.00f + diff2 * 0.97f) + spec;
     float lin_b = base_c.z * (amb.z + diff1 * 0.94f + diff2 * 1.04f) + spec;
 
-    pv.r = aces_tonemap_srgb(lin_r, exp_scale);
-    pv.g = aces_tonemap_srgb(lin_g, exp_scale);
-    pv.b = aces_tonemap_srgb(lin_b, exp_scale);
+    pv.r = aces_tonemap_srgb(lin_r, exp_eff);
+    pv.g = aces_tonemap_srgb(lin_g, exp_eff);
+    pv.b = aces_tonemap_srgb(lin_b, exp_eff);
     pv.pad = 0.0f;
     return pv;
 }
@@ -229,14 +256,16 @@ __global__ void k_project_and_shade_verts(
     int L,
     int W,
     int H,
-    float exp_scale
+    float exp_scale,
+    const float* __restrict__ link_mat_dr = nullptr,
+    const float* __restrict__ world_light_dr = nullptr
 ) {
     int vid = blockIdx.x * blockDim.x + threadIdx.x;
     int cam_i = blockIdx.y;
     if (vid >= V || cam_i >= N_cams) return;
     const UniRasterCam cam = cams[cam_i];
     out_pv[size_t(cam_i) * V + vid] = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, vid, L, W, H, exp_scale
+        v_pos, v_nrm, v_col, v_link, poses, cam, vid, L, W, H, exp_scale, link_mat_dr, world_light_dr
     );
 }
 
@@ -259,7 +288,9 @@ __global__ void k_project_shade_and_bin_triangles(
     int H,
     float exp_scale,
     int tiles_x,
-    int tiles_y
+    int tiles_y,
+    const float* __restrict__ link_mat_dr = nullptr,
+    const float* __restrict__ world_light_dr = nullptr
 ) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     int cam_i = blockIdx.y;
@@ -270,13 +301,13 @@ __global__ void k_project_shade_and_bin_triangles(
     int i1 = tris[tid * 3 + 1];
     int i2 = tris[tid * 3 + 2];
     UniRasterProjVert v0 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i0, L, W, H, exp_scale
+        v_pos, v_nrm, v_col, v_link, poses, cam, i0, L, W, H, exp_scale, link_mat_dr, world_light_dr
     );
     UniRasterProjVert v1 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i1, L, W, H, exp_scale
+        v_pos, v_nrm, v_col, v_link, poses, cam, i1, L, W, H, exp_scale, link_mat_dr, world_light_dr
     );
     UniRasterProjVert v2 = project_and_shade_vertex(
-        v_pos, v_nrm, v_col, v_link, poses, cam, i2, L, W, H, exp_scale
+        v_pos, v_nrm, v_col, v_link, poses, cam, i2, L, W, H, exp_scale, link_mat_dr, world_light_dr
     );
 
     if (v0.z_cm <= 1.2f || v1.z_cm <= 1.2f || v2.z_cm <= 1.2f) return;
@@ -429,6 +460,88 @@ __device__ __forceinline__ float3 eval_natural_oak_wood_srgb(float wx_cm, float 
     return make_float3(fminf(fmaxf(r, 0.0f), 1.0f), fminf(fmaxf(g, 0.0f), 1.0f), fminf(fmaxf(b, 0.0f), 1.0f));
 }
 
+// Per-world 3D world-space procedural tabletop surface DR (4 material families, 0 texture VRAM):
+// tbl_dr[0]: style (0=wood planks, 1=matte ESD lab pad, 2=2-tone checkerboard, 3=terrazzo/granite stone)
+// tbl_dr[1..2]: spatial seed offset (off_u, off_v) + derived 2D orientation
+// tbl_dr[3]: frequency scale multiplier
+// tbl_dr[4..6]: base sRGB color (r, g, b)
+// tbl_dr[7]: pattern contrast [0.05 .. 1.6]
+__device__ __forceinline__ float3 eval_dr_tabletop_srgb(
+    float wx_cm, float wy_cm, float shade_mul, const float* __restrict__ tbl_dr
+) {
+    int style = int(tbl_dr[0] + 0.5f);
+    float off_u = tbl_dr[1];
+    float off_v = tbl_dr[2];
+    float sc = fmaxf(tbl_dr[3], 0.20f);
+    float3 c_base = make_float3(tbl_dr[4], tbl_dr[5], tbl_dr[6]);
+    float contrast = fminf(fmaxf(tbl_dr[7], 0.05f), 1.6f);
+
+    float theta = (hash2d_oak(off_u * 0.037f, off_v * 0.053f) - 0.5f) * 3.14159265f;
+    float st, ct;
+    sincosf(theta, &st, &ct);
+    float ru = (wx_cm * ct - wy_cm * st) * sc + off_u;
+    float rv = (wx_cm * st + wy_cm * ct) * sc + off_v;
+
+    float3 rgb = c_base;
+    if (style == 0) {
+        float plank_w = 22.0f;
+        float pid = floorf(rv / plank_w);
+        float v_loc = rv - pid * plank_w - 0.5f * plank_w;
+        float p_seed = hash2d_oak(pid * 3.7f + off_u * 0.01f, 1.9f);
+        float u_off = ru + p_seed * 95.0f;
+        float n1 = vnoise2d_oak(u_off * 0.048f, rv * 0.20f);
+        float n2 = vnoise2d_oak(u_off * 0.16f, rv * 0.65f);
+        float n3 = vnoise2d_oak(u_off * 0.72f, rv * 5.20f);
+        float warp = (n1 - 0.5f) * 2.5f + (n2 - 0.5f) * 0.80f;
+        float cx_arch = (p_seed - 0.5f) * 9.5f;
+        float rad = sqrtf((v_loc - cx_arch) * (v_loc - cx_arch) * 1.85f + (u_off * 0.078f) * (u_off * 0.078f) + 6.0f) + warp;
+        float ring = powf(fminf(fmaxf(0.5f + 0.5f * sinf(rad * 3.45f), 0.0f), 1.0f), 0.60f);
+        float fibers = 0.5f + 0.5f * sinf(rv * 10.5f + warp * 3.4f + n3 * 2.1f);
+        float grain_t = fminf(fmaxf(0.68f * ring + 0.20f * fibers + 0.12f * n2, 0.0f), 1.0f);
+        float plank_tint = 0.96f + 0.07f * p_seed;
+        float lo = fmaxf(0.15f, 1.0f - 0.26f * contrast);
+        float hi = 1.0f + 0.22f * contrast;
+        float m = (lo + (hi - lo) * grain_t) * plank_tint;
+        rgb = f3_mul(c_base, m);
+    } else if (style == 1) {
+        float micro = vnoise2d_oak(ru * 1.65f, rv * 1.65f);
+        float macro = vnoise2d_oak(ru * 0.055f, rv * 0.055f);
+        float m = 1.0f + contrast * (0.09f * (micro - 0.5f) + 0.14f * (macro - 0.5f));
+        rgb = f3_mul(c_base, m);
+    } else if (style == 2) {
+        float cell_cm = 11.0f;
+        float gx = ru / cell_cm;
+        float gy = rv / cell_cm;
+        float fx = gx - floorf(gx);
+        float fy = gy - floorf(gy);
+        float ax = fminf(fx, 1.0f - fx);
+        float ay = fminf(fy, 1.0f - fy);
+        float edge = fminf(fmaxf(fminf(ax, ay) * 18.0f, 0.0f), 1.0f);
+        float parity = fmodf(fabsf(floorf(gx) + floorf(gy)), 2.0f);
+        float pat = 0.5f + (parity - 0.5f) * edge;
+        float grain = 0.97f + 0.06f * vnoise2d_oak(ru * 1.1f, rv * 1.1f);
+        float lo = fmaxf(0.10f, 1.0f - 0.45f * contrast);
+        float hi = 1.0f + 0.30f * contrast;
+        float m = (lo + (hi - lo) * pat) * grain;
+        rgb = f3_mul(c_base, m);
+    } else {
+        float n1 = vnoise2d_oak(ru * 0.22f, rv * 0.22f);
+        float n2 = vnoise2d_oak(ru * 0.85f, rv * 0.85f);
+        float n3 = vnoise2d_oak(ru * 2.90f, rv * 2.90f);
+        float fbm = 0.50f * n1 + 0.32f * n2 + 0.18f * n3;
+        float chip_hi = (n3 > 0.78f) ? 0.22f : 0.0f;
+        float chip_lo = (n2 < 0.20f && n3 < 0.35f) ? -0.20f : 0.0f;
+        float m = 1.0f + contrast * ((fbm - 0.5f) * 0.45f + chip_hi + chip_lo);
+        rgb = f3_mul(c_base, m);
+    }
+
+    return make_float3(
+        fminf(fmaxf(rgb.x * shade_mul, 0.0f), 1.0f),
+        fminf(fmaxf(rgb.y * shade_mul, 0.0f), 1.0f),
+        fminf(fmaxf(rgb.z * shade_mul, 0.0f), 1.0f)
+    );
+}
+
 __global__ void k_raster_tiles(
     const uint8_t* __restrict__ bg_rgb,            // [B_bg, H, W, 3] sRGB uint8
     const float* __restrict__ bg_depth_cm,         // [B_bg, H, W] planar depth cm
@@ -447,7 +560,8 @@ __global__ void k_raster_tiles(
     int H,
     int tiles_x,
     int tiles_y,
-    int mode
+    int mode,
+    const float* __restrict__ world_table_dr = nullptr
 ) {
     __shared__ SharedTri s_tris[32];
 
@@ -478,8 +592,8 @@ __global__ void k_raster_tiles(
         best_z = (dz > 1.0f) ? dz : 1e9f;
 
         if (best_z < 380.0f && L >= 12) {
-            float rx = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-            float ry = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+            float rx = (float(px) + 0.5f - cam.cx) / cam.focal;
+            float ry = (cam.cy - (float(py) + 0.5f)) / cam.focal;
             float3 w_pt = make_float3(
                 cam.eye[0] + best_z * (cam.fwd[0] + rx * cam.right[0] + ry * cam.up[0]),
                 cam.eye[1] + best_z * (cam.fwd[1] + rx * cam.right[1] + ry * cam.up[1]),
@@ -573,8 +687,8 @@ __global__ void k_raster_tiles(
 
     if (!valid_px) return;
     if (best_mat < -1.5f && best_z < 1e7f) {
-        float rx_o = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-        float ry_o = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+        float rx_o = (float(px) + 0.5f - cam.cx) / cam.focal;
+        float ry_o = (cam.cy - (float(py) + 0.5f)) / cam.focal;
         float3 hit_w = make_float3(
             cam.eye[0] + best_z * (cam.fwd[0] + rx_o * cam.right[0] + ry_o * cam.up[0]),
             cam.eye[1] + best_z * (cam.fwd[1] + rx_o * cam.right[1] + ry_o * cam.up[1]),
@@ -601,7 +715,7 @@ __global__ void k_raster_tiles(
         }
         float vign = 1.03f - 0.0005f * sqrtf((hit_w.x - 50.0f) * (hit_w.x - 50.0f) + hit_w.y * hit_w.y);
         vign = fminf(fmaxf(vign, 0.88f), 1.04f);
-        float3 oak_c = eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
+        float3 oak_c = world_table_dr != nullptr ? eval_dr_tabletop_srgb(hit_w.x, hit_w.y, ao * vign, world_table_dr + size_t(world_i) * 8) : eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
         best_r = oak_c.x;
         best_g = oak_c.y;
         best_b = oak_c.z;
@@ -803,7 +917,8 @@ __global__ void k_raster_lightfield_tiles(
     int tiles_y,
     int shadow_mode,
     int mode,
-    int tiles_per_group
+    int tiles_per_group,
+    const float* __restrict__ world_table_dr = nullptr
 ) {
     __shared__ SharedTri s_tris[HAS_DYNAMIC ? 32 : 1];
     __shared__ int s_pidx[3];
@@ -889,8 +1004,8 @@ __global__ void k_raster_lightfield_tiles(
         float best_mat = 0.0f;
 
         if (valid_px) {
-            float rx = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-            float ry = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+            float rx = (float(px) + 0.5f - cam.cx) / cam.focal;
+            float ry = (cam.cy - (float(py) + 0.5f)) / cam.focal;
             float3 raw_ray = make_float3(
                 fwd.x + rx * right.x + ry * up.x,
                 fwd.y + rx * right.y + ry * up.y,
@@ -1019,8 +1134,8 @@ __global__ void k_raster_lightfield_tiles(
             }
 
             if (best_mat < -1.5f && best_z < 1e7f) {
-                float rx_o = (float(px) + 0.5f - 0.5f * float(W)) / cam.focal;
-                float ry_o = (0.5f * float(H) - (float(py) + 0.5f)) / cam.focal;
+                float rx_o = (float(px) + 0.5f - cam.cx) / cam.focal;
+                float ry_o = (cam.cy - (float(py) + 0.5f)) / cam.focal;
                 float3 hit_w = make_float3(
                     cam.eye[0] + best_z * (cam.fwd[0] + rx_o * cam.right[0] + ry_o * cam.up[0]),
                     cam.eye[1] + best_z * (cam.fwd[1] + rx_o * cam.right[1] + ry_o * cam.up[1]),
@@ -1047,7 +1162,7 @@ __global__ void k_raster_lightfield_tiles(
                 }
                 float vign = 1.03f - 0.0005f * sqrtf((hit_w.x - 50.0f) * (hit_w.x - 50.0f) + hit_w.y * hit_w.y);
                 vign = fminf(fmaxf(vign, 0.88f), 1.04f);
-                float3 oak_c = eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
+                float3 oak_c = world_table_dr != nullptr ? eval_dr_tabletop_srgb(hit_w.x, hit_w.y, ao * vign, world_table_dr + size_t(world_i) * 8) : eval_natural_oak_wood_srgb(hit_w.x, hit_w.y, ao * vign);
                 best_r = oak_c.x;
                 best_g = oak_c.y;
                 best_b = oak_c.z;
@@ -1069,6 +1184,307 @@ __global__ void k_raster_lightfield_tiles(
             }
         }
     }
+}
+
+// ============================================================================
+// Decoupled Single-Pass Fused Sensor Observation DR Kernel
+// (Photometric DR + Parameterized Stereo/Structured-Light Depth Noise & Dropout)
+// ============================================================================
+
+__device__ __forceinline__ uint32_t uniraster_splitmix32(uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    z = z ^ (z >> 31);
+    return uint32_t(z);
+}
+
+__device__ __forceinline__ float uniraster_rand_u01(
+    uint64_t seed, uint32_t cam_i, uint32_t x, uint32_t y, uint32_t chan
+) {
+    uint64_t h = seed
+        ^ (uint64_t(cam_i) * 0x9e3779b97f4a7c15ULL)
+        ^ (uint64_t(y) * 0x517cc1b727220a95ULL)
+        ^ (uint64_t(x) * 0x94d049bb133111ebULL)
+        ^ (uint64_t(chan) * 0xd6e8feb86659fd93ULL);
+    return float(uniraster_splitmix32(h) >> 8) * (1.0f / 16777216.0f);
+}
+
+__device__ __forceinline__ float2 uniraster_randn2(
+    uint64_t seed, uint32_t cam_i, uint32_t x, uint32_t y, uint32_t tag
+) {
+    float u1 = fmaxf(uniraster_rand_u01(seed, cam_i, x, y, tag * 2u), 1e-7f);
+    float u2 = uniraster_rand_u01(seed, cam_i, x, y, tag * 2u + 1u);
+    float r = sqrtf(-2.0f * logf(u1));
+    float s, c;
+    sincosf(6.2831853071795864769f * u2, &s, &c);
+    return make_float2(r * c, r * s);
+}
+
+// Standardized bilinear Gaussian random field on 7x7 pixel cells -> exact N(0, 1) marginal everywhere
+__device__ __forceinline__ float uniraster_patch_randn(
+    uint64_t seed, uint32_t cam_i, int px, int py
+) {
+    const float inv_cell = 1.0f / 7.0f;
+    float gx = float(px) * inv_cell;
+    float gy = float(py) * inv_cell;
+    int ix = int(floorf(gx));
+    int iy = int(floorf(gy));
+    float fx = gx - float(ix);
+    float fy = gy - float(iy);
+
+    float g00 = uniraster_randn2(seed, cam_i, uint32_t(ix),     uint32_t(iy),     41u).x;
+    float g10 = uniraster_randn2(seed, cam_i, uint32_t(ix + 1), uint32_t(iy),     41u).x;
+    float g01 = uniraster_randn2(seed, cam_i, uint32_t(ix),     uint32_t(iy + 1), 41u).x;
+    float g11 = uniraster_randn2(seed, cam_i, uint32_t(ix + 1), uint32_t(iy + 1), 41u).x;
+
+    float wx0 = 1.0f - fx, wx1 = fx;
+    float wy0 = 1.0f - fy, wy1 = fy;
+    float interp = (wx0 * g00 + wx1 * g10) * wy0 + (wx0 * g01 + wx1 * g11) * wy1;
+    float var_x = wx0 * wx0 + wx1 * wx1;
+    float var_y = wy0 * wy0 + wy1 * wy1;
+    return interp * rsqrtf(fmaxf(var_x * var_y, 1e-6f));
+}
+
+__device__ __forceinline__ void eval_sensor_pixel_dr(
+    float3& rgb,
+    float& d_m,
+    float max_nbr_jump_m,
+    const float* __restrict__ pp,
+    const float* __restrict__ dp,
+    int enable_photo,
+    int enable_depth,
+    int cam_i,
+    int px,
+    int py,
+    int W,
+    int H,
+    uint64_t frame_seed
+) {
+    if (enable_photo && pp != nullptr) {
+        // 1. Exposure * White-Balance + Brightness bias
+        float r = rgb.x * pp[0] + pp[3];
+        float g = rgb.y * pp[1] + pp[3];
+        float b = rgb.z * pp[2] + pp[3];
+
+        // 2. Contrast around 0.5
+        float ctr = pp[4];
+        r = (r - 0.5f) * ctr + 0.5f;
+        g = (g - 0.5f) * ctr + 0.5f;
+        b = (b - 0.5f) * ctr + 0.5f;
+
+        // 3. Exact neutral-preserving Rodrigues Hue rotation & Saturation scale around (1,1,1)/sqrt(3)
+        float sat = pp[6];
+        float hue = pp[7];
+        if (sat != 1.0f || hue != 0.0f) {
+            float m = (r + g + b) * (1.0f / 3.0f);
+            float cr = r - m, cg = g - m, cb = b - m;
+            float sh, ch;
+            sincosf(hue, &sh, &ch);
+            const float inv_s3 = 0.5773502691896258f;
+            float kr = inv_s3 * (cb - cg);
+            float kg = inv_s3 * (cr - cb);
+            float kb = inv_s3 * (cg - cr);
+            r = m + sat * (cr * ch + kr * sh);
+            g = m + sat * (cg * ch + kg * sh);
+            b = m + sat * (cb * ch + kb * sh);
+        }
+
+        // 4. Radial optical vignetting
+        float vig = pp[9];
+        if (vig > 0.0f) {
+            float nx = (float(px) + 0.5f - 0.5f * float(W)) / (0.5f * float(max(W, 1)));
+            float ny = (float(py) + 0.5f - 0.5f * float(H)) / (0.5f * float(max(H, 1)));
+            float att = fmaxf(1.0f - vig * 0.5f * (nx * nx + ny * ny), 0.15f);
+            r *= att; g *= att; b *= att;
+        }
+
+        // 5. Gamma curve
+        float gam = pp[5];
+        r = fminf(fmaxf(r, 0.0f), 1.0f);
+        g = fminf(fmaxf(g, 0.0f), 1.0f);
+        b = fminf(fmaxf(b, 0.0f), 1.0f);
+        if (gam != 1.0f) {
+            r = powf(r, gam);
+            g = powf(g, gam);
+            b = powf(b, gam);
+        }
+
+        // 6. Photon shot + Gaussian readout sensor noise
+        float shot_s = pp[10];
+        float read_s = pp[11];
+        if (shot_s > 0.0f || read_s > 0.0f) {
+            float luma = fmaxf(0.2126f * r + 0.7152f * g + 0.0722f * b, 0.0f);
+            float std_px = sqrtf(shot_s * shot_s * luma + read_s * read_s);
+            float2 n01 = uniraster_randn2(frame_seed, uint32_t(cam_i), uint32_t(px), uint32_t(py), 1u);
+            float n2 = uniraster_randn2(frame_seed, uint32_t(cam_i), uint32_t(px), uint32_t(py), 2u).x;
+            r = fminf(fmaxf(r + std_px * n01.x, 0.0f), 1.0f);
+            g = fminf(fmaxf(g + std_px * n01.y, 0.0f), 1.0f);
+            b = fminf(fmaxf(b + std_px * n2,    0.0f), 1.0f);
+        }
+        rgb = make_float3(r, g, b);
+    }
+
+    if (enable_depth && dp != nullptr) {
+        float min_z = dp[0];
+        float max_z = dp[1];
+        if (d_m < min_z || d_m > max_z) {
+            d_m = 0.0f;
+            return;
+        }
+
+        // 1. Silhouette depth discontinuity dropout (stereo occlusion shadow approximation)
+        float edge_thr = dp[4];
+        float edge_prob = dp[5];
+        if (edge_prob > 0.0f && max_nbr_jump_m > edge_thr * fmaxf(d_m, 0.15f)) {
+            if (uniraster_rand_u01(frame_seed, uint32_t(cam_i), uint32_t(px), uint32_t(py), 17u) < edge_prob) {
+                d_m = 0.0f;
+                return;
+            }
+        }
+
+        // 2. Coarse contiguous 7x7 speckle/low-texture patch dropout (dp[6] = normal quantile z_thresh)
+        float patch_z_thr = dp[6];
+        if (patch_z_thr > -50.0f) {
+            if (uniraster_patch_randn(frame_seed, uint32_t(cam_i), px, py) < patch_z_thr) {
+                d_m = 0.0f;
+                return;
+            }
+        }
+
+        // 3. Stereo quadratic depth error: sigma(z) = sigma_0 + sigma_2 * z^2
+        float sig0 = dp[2];
+        float sig2 = dp[3];
+        if (sig0 > 0.0f || sig2 > 0.0f) {
+            float sig = sig0 + sig2 * d_m * d_m;
+            float nz = uniraster_randn2(frame_seed, uint32_t(cam_i), uint32_t(px), uint32_t(py), 9u).x;
+            d_m = fmaxf(0.0f, d_m + sig * nz);
+            if (d_m < min_z || d_m > max_z) {
+                d_m = 0.0f;
+                return;
+            }
+        }
+
+        // 4. Discrete depth quantization step (e.g. 1 mm)
+        float q_step = dp[7];
+        if (q_step > 0.0f) {
+            d_m = floorf(d_m / q_step + 0.5f) * q_step;
+        }
+    }
+}
+
+template <bool UseHalo>
+__global__ void k_apply_sensor_dr(
+    const ushort4* __restrict__ clean_rgbd,       // [N_cams * H * W] packed 4 x FP16
+    ushort4* __restrict__ out_obs_rgbd,           // [N_cams * H * W] packed 4 x FP16
+    const float* __restrict__ photo_params,       // [N_cams, 12]
+    const float* __restrict__ depth_params,       // [N_cams, 8]
+    const uint64_t* __restrict__ cam_base_seeds,  // [N_cams] optional per-camera episode noise seed
+    const uint32_t* __restrict__ cam_frame_idxs,  // [N_cams] optional per-camera episode frame counter
+    int N_cams,
+    int W,
+    int H,
+    int enable_photo,
+    int enable_depth,
+    int cam_offset,
+    uint64_t fallback_rng_seed,
+    uint32_t fallback_frame_idx
+) {
+    __shared__ float s_r[UseHalo ? 18 : 1][UseHalo ? 18 : 1];
+    __shared__ float s_g[UseHalo ? 18 : 1][UseHalo ? 18 : 1];
+    __shared__ float s_b[UseHalo ? 18 : 1][UseHalo ? 18 : 1];
+    __shared__ float s_d[UseHalo ? 18 : 1][UseHalo ? 18 : 1];
+
+    int tiles_x = (W + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int tile_idx = blockIdx.x;
+    int cam_i = blockIdx.y;
+    int global_cam_i = cam_offset + cam_i;
+    uint64_t base_s = (cam_base_seeds != nullptr) ? cam_base_seeds[cam_i] : fallback_rng_seed;
+    uint32_t f_idx = (cam_frame_idxs != nullptr) ? cam_frame_idxs[cam_i] : fallback_frame_idx;
+    uint64_t frame_seed = base_s ^ (uint64_t(f_idx) * 0x9e3779b97f4a7c15ULL + 0xbf58476d1ce4e5b9ULL);
+    int tx = tile_idx % tiles_x;
+    int ty = tile_idx / tiles_x;
+
+    int px = tx * UNIRASTER_TILE_SZ + threadIdx.x;
+    int py = ty * UNIRASTER_TILE_SZ + threadIdx.y;
+    int lin_tid = threadIdx.y * UNIRASTER_TILE_SZ + threadIdx.x;
+
+    const float* pp = (enable_photo && photo_params != nullptr) ? (photo_params + size_t(cam_i) * 12) : nullptr;
+    const float* dp = (enable_depth && depth_params != nullptr) ? (depth_params + size_t(cam_i) * 8) : nullptr;
+
+    float3 rgb = make_float3(0.0f, 0.0f, 0.0f);
+    float d_m = 0.0f;
+    float max_jump = 0.0f;
+
+    if (UseHalo) {
+        size_t cam_base = size_t(cam_i) * H * W;
+        for (int idx = lin_tid; idx < 324; idx += 256) {
+            int sy = idx / 18;
+            int sx = idx % 18;
+            int gx = min(max(tx * UNIRASTER_TILE_SZ + sx - 1, 0), W - 1);
+            int gy = min(max(ty * UNIRASTER_TILE_SZ + sy - 1, 0), H - 1);
+            ushort4 raw = clean_rgbd[cam_base + size_t(gy) * W + gx];
+            s_r[sy][sx] = __half2float(*reinterpret_cast<const __half*>(&raw.x));
+            s_g[sy][sx] = __half2float(*reinterpret_cast<const __half*>(&raw.y));
+            s_b[sy][sx] = __half2float(*reinterpret_cast<const __half*>(&raw.z));
+            s_d[sy][sx] = __half2float(*reinterpret_cast<const __half*>(&raw.w));
+        }
+        __syncthreads();
+
+        if (px >= W || py >= H) return;
+        int sx = threadIdx.x + 1;
+        int sy = threadIdx.y + 1;
+        rgb = make_float3(s_r[sy][sx], s_g[sy][sx], s_b[sy][sx]);
+        d_m = s_d[sy][sx];
+
+        if (enable_photo && pp != nullptr && pp[8] > 0.0f) {
+            float ba = fminf(fmaxf(pp[8], 0.0f), 1.0f);
+            float br = (
+                4.0f * s_r[sy][sx]
+                + 2.0f * (s_r[sy][sx - 1] + s_r[sy][sx + 1] + s_r[sy - 1][sx] + s_r[sy + 1][sx])
+                + (s_r[sy - 1][sx - 1] + s_r[sy - 1][sx + 1] + s_r[sy + 1][sx - 1] + s_r[sy + 1][sx + 1])
+            ) * (1.0f / 16.0f);
+            float bg = (
+                4.0f * s_g[sy][sx]
+                + 2.0f * (s_g[sy][sx - 1] + s_g[sy][sx + 1] + s_g[sy - 1][sx] + s_g[sy + 1][sx])
+                + (s_g[sy - 1][sx - 1] + s_g[sy - 1][sx + 1] + s_g[sy + 1][sx - 1] + s_g[sy + 1][sx + 1])
+            ) * (1.0f / 16.0f);
+            float bb = (
+                4.0f * s_b[sy][sx]
+                + 2.0f * (s_b[sy][sx - 1] + s_b[sy][sx + 1] + s_b[sy - 1][sx] + s_b[sy + 1][sx])
+                + (s_b[sy - 1][sx - 1] + s_b[sy - 1][sx + 1] + s_b[sy + 1][sx - 1] + s_b[sy + 1][sx + 1])
+            ) * (1.0f / 16.0f);
+            rgb.x = rgb.x + ba * (br - rgb.x);
+            rgb.y = rgb.y + ba * (bg - rgb.y);
+            rgb.z = rgb.z + ba * (bb - rgb.z);
+        }
+
+        if (enable_depth && dp != nullptr && dp[5] > 0.0f) {
+            float jx = fmaxf(fabsf(d_m - s_d[sy][sx - 1]), fabsf(d_m - s_d[sy][sx + 1]));
+            float jy = fmaxf(fabsf(d_m - s_d[sy - 1][sx]), fabsf(d_m - s_d[sy + 1][sx]));
+            max_jump = fmaxf(jx, jy);
+        }
+    } else {
+        if (px >= W || py >= H) return;
+        size_t flat = (size_t(cam_i) * H + py) * W + px;
+        ushort4 raw = clean_rgbd[flat];
+        rgb.x = __half2float(*reinterpret_cast<const __half*>(&raw.x));
+        rgb.y = __half2float(*reinterpret_cast<const __half*>(&raw.y));
+        rgb.z = __half2float(*reinterpret_cast<const __half*>(&raw.z));
+        d_m   = __half2float(*reinterpret_cast<const __half*>(&raw.w));
+    }
+
+    eval_sensor_pixel_dr(rgb, d_m, max_jump, pp, dp, enable_photo, enable_depth, global_cam_i, px, py, W, H, frame_seed);
+
+    __half hr = __float2half(rgb.x);
+    __half hg = __float2half(rgb.y);
+    __half hb = __float2half(rgb.z);
+    __half hd = __float2half(d_m);
+    ushort4 out_u;
+    out_u.x = *reinterpret_cast<const unsigned short*>(&hr);
+    out_u.y = *reinterpret_cast<const unsigned short*>(&hg);
+    out_u.z = *reinterpret_cast<const unsigned short*>(&hb);
+    out_u.w = *reinterpret_cast<const unsigned short*>(&hd);
+    out_obs_rgbd[(size_t(cam_i) * H + py) * W + px] = out_u;
 }
 
 UNIRASTER_API int uniraster_cuda_create_rgb_texture(
@@ -1149,7 +1565,7 @@ UNIRASTER_API int uniraster_cuda_render_gbuffer_batch(
     cudaMemsetAsync(tile_counts_scratch, 0, size_t(N_cams) * num_tiles * sizeof(int), stream);
 
     k_build_cameras<<<(N_cams + 127) / 128, 128, 0, stream>>>(
-        cam_deg, bg_indices, cam_scratch, N_cams, W, fov_deg, k_cams
+        cam_deg, bg_indices, cam_scratch, N_cams, W, fov_deg, k_cams, H, nullptr
     );
 
     if (V > 0 && T > 0) {
@@ -1232,7 +1648,7 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_batch(
     }
 
     k_build_cameras<<<(N_cams + 127) / 128, 128, 0, stream>>>(
-        cam_deg, nullptr, cam_scratch, N_cams, W, fov_deg, k_cams
+        cam_deg, nullptr, cam_scratch, N_cams, W, fov_deg, k_cams, H, nullptr
     );
 
     if (has_dynamic) {
@@ -1282,5 +1698,156 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_batch(
         );
     }
 
+    return int(cudaGetLastError());
+}
+
+
+UNIRASTER_API int uniraster_cuda_render_gbuffer_dr_batch(
+    const float* v_pos, const float* v_nrm, const float* v_col, const int* v_link, const int* tris,
+    const uint8_t* bg_rgb, const float* bg_depth_cm, const float* poses, const float* cam_deg,
+    const int* bg_indices, const float* link_mat_dr, const float* world_light_dr,
+    const float* world_table_dr, UniRasterCam* cam_scratch, UniRasterProjVert* pv_scratch,
+    int* tile_counts_scratch, int* tile_lists_scratch, void* out_frames,
+    int N_cams, int V, int T, int L, int W, int H, float fov_deg, float exp_scale,
+    int mode, int cams_per_world, void* stream_ptr
+) {
+    cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    int tiles_x = (W + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int tiles_y = (H + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int num_tiles = tiles_x * tiles_y;
+    int k_cams = (cams_per_world > 1) ? cams_per_world : 1;
+    cudaMemsetAsync(tile_counts_scratch, 0, size_t(N_cams) * num_tiles * sizeof(int), stream);
+    k_build_cameras<<<(N_cams + 127) / 128, 128, 0, stream>>>(
+        cam_deg, bg_indices, cam_scratch, N_cams, W, fov_deg, k_cams, H, nullptr
+    );
+    if (V > 0 && T > 0) {
+        dim3 blk(128, 1, 1);
+        if (V >= 2 * T) {
+            dim3 grid((T + 127) / 128, N_cams, 1);
+            k_project_shade_and_bin_triangles<<<grid, blk, 0, stream>>>(
+                v_pos, v_nrm, v_col, v_link, tris, poses, cam_scratch, pv_scratch,
+                tile_counts_scratch, tile_lists_scratch, N_cams, V, T, L, W, H,
+                exp_scale, tiles_x, tiles_y, link_mat_dr, world_light_dr
+            );
+        } else {
+            dim3 grid_v((V + 127) / 128, N_cams, 1);
+            k_project_and_shade_verts<<<grid_v, blk, 0, stream>>>(
+                v_pos, v_nrm, v_col, v_link, poses, cam_scratch, pv_scratch,
+                N_cams, V, L, W, H, exp_scale, link_mat_dr, world_light_dr
+            );
+            dim3 grid_t((T + 127) / 128, N_cams, 1);
+            k_bin_triangles<<<grid_t, blk, 0, stream>>>(
+                tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
+                N_cams, V, T, W, H, tiles_x, tiles_y
+            );
+        }
+    }
+    dim3 blk_r(UNIRASTER_TILE_SZ, UNIRASTER_TILE_SZ, 1);
+    dim3 grd_r(num_tiles, N_cams, 1);
+    k_raster_tiles<<<grd_r, blk_r, 0, stream>>>(
+        bg_rgb, bg_depth_cm, cam_scratch, poses, tris, pv_scratch,
+        tile_counts_scratch, tile_lists_scratch,
+        mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
+        mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
+        N_cams, V, L, W, H, tiles_x, tiles_y, mode, world_table_dr
+    );
+    return int(cudaGetLastError());
+}
+
+UNIRASTER_API int uniraster_cuda_render_lightfield_dr_batch(
+    const float* v_pos, const float* v_nrm, const float* v_col, const int* v_link, const int* tris,
+    const float* probes_pos_cm, const uint8_t* probes_rgb, const float* probes_rad_cm,
+    unsigned long long rgb_texture, const float* poses, const float* cam_deg,
+    const float* cam_intrinsics_dr, const float* link_mat_dr, const float* world_light_dr,
+    const float* world_table_dr, UniRasterCam* cam_scratch, UniRasterProjVert* pv_scratch,
+    int* tile_counts_scratch, int* tile_lists_scratch, void* out_frames,
+    int P, int S, int N_cams, int V, int T, int L, int W, int H, float fov_deg,
+    float exp_scale, int shadow_mode, int mode, int cams_per_world, void* stream_ptr
+) {
+    cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    int tiles_x = (W + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int tiles_y = (H + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int num_tiles = tiles_x * tiles_y;
+    int k_cams = (cams_per_world > 1) ? cams_per_world : 1;
+    bool has_dynamic = V > 0 && T > 0;
+    if (has_dynamic) {
+        cudaMemsetAsync(tile_counts_scratch, 0, size_t(N_cams) * num_tiles * sizeof(int), stream);
+    }
+    k_build_cameras<<<(N_cams + 127) / 128, 128, 0, stream>>>(
+        cam_deg, nullptr, cam_scratch, N_cams, W, fov_deg, k_cams, H, cam_intrinsics_dr
+    );
+    if (has_dynamic) {
+        dim3 blk(128, 1, 1);
+        if (V >= 2 * T) {
+            dim3 grid((T + 127) / 128, N_cams, 1);
+            k_project_shade_and_bin_triangles<<<grid, blk, 0, stream>>>(
+                v_pos, v_nrm, v_col, v_link, tris, poses, cam_scratch, pv_scratch,
+                tile_counts_scratch, tile_lists_scratch, N_cams, V, T, L, W, H,
+                exp_scale, tiles_x, tiles_y, link_mat_dr, world_light_dr
+            );
+        } else {
+            dim3 grid_v((V + 127) / 128, N_cams, 1);
+            k_project_and_shade_verts<<<grid_v, blk, 0, stream>>>(
+                v_pos, v_nrm, v_col, v_link, poses, cam_scratch, pv_scratch,
+                N_cams, V, L, W, H, exp_scale, link_mat_dr, world_light_dr
+            );
+            dim3 grid_t((T + 127) / 128, N_cams, 1);
+            k_bin_triangles<<<grid_t, blk, 0, stream>>>(
+                tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
+                N_cams, V, T, W, H, tiles_x, tiles_y
+            );
+        }
+    }
+    const int target_blocks = 2048;
+    int groups_per_camera = min(num_tiles, max(1, (target_blocks + N_cams - 1) / N_cams));
+    int tiles_per_group = (num_tiles + groups_per_camera - 1) / groups_per_camera;
+    int num_groups = (num_tiles + tiles_per_group - 1) / tiles_per_group;
+    dim3 blk_r(UNIRASTER_TILE_SZ, UNIRASTER_TILE_SZ, 1);
+    dim3 grd_r(num_groups, N_cams, 1);
+    if (has_dynamic) {
+        k_raster_lightfield_tiles<true><<<grd_r, blk_r, 0, stream>>>(
+            probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture), cam_scratch,
+            poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
+            mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
+            mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
+            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
+        );
+    } else {
+        k_raster_lightfield_tiles<false><<<grd_r, blk_r, 0, stream>>>(
+            probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture), cam_scratch,
+            poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
+            mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
+            mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
+            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
+        );
+    }
+    return int(cudaGetLastError());
+}
+
+UNIRASTER_API int uniraster_cuda_apply_sensor_dr_batch(
+    const void* clean_rgbd_f16, void* out_obs_rgbd_f16, const float* photo_params,
+    const float* depth_params, const uint64_t* cam_base_seeds, const uint32_t* cam_frame_indices,
+    int N_cams, int W, int H, int enable_photo, int enable_depth, int need_halo,
+    int cam_offset, uint64_t rng_seed, uint32_t frame_idx, void* stream_ptr
+) {
+    cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    int tiles_x = (W + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int tiles_y = (H + UNIRASTER_TILE_SZ - 1) / UNIRASTER_TILE_SZ;
+    int num_tiles = tiles_x * tiles_y;
+    dim3 blk(UNIRASTER_TILE_SZ, UNIRASTER_TILE_SZ, 1);
+    dim3 grd(num_tiles, N_cams, 1);
+    if (need_halo) {
+        k_apply_sensor_dr<true><<<grd, blk, 0, stream>>>(
+            reinterpret_cast<const ushort4*>(clean_rgbd_f16), reinterpret_cast<ushort4*>(out_obs_rgbd_f16),
+            photo_params, depth_params, cam_base_seeds, cam_frame_indices,
+            N_cams, W, H, enable_photo, enable_depth, cam_offset, rng_seed, frame_idx
+        );
+    } else {
+        k_apply_sensor_dr<false><<<grd, blk, 0, stream>>>(
+            reinterpret_cast<const ushort4*>(clean_rgbd_f16), reinterpret_cast<ushort4*>(out_obs_rgbd_f16),
+            photo_params, depth_params, cam_base_seeds, cam_frame_indices,
+            N_cams, W, H, enable_photo, enable_depth, cam_offset, rng_seed, frame_idx
+        );
+    }
     return int(cudaGetLastError());
 }

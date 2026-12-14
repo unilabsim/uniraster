@@ -10,6 +10,8 @@ from pathlib import Path
 
 import torch
 
+from .visual_dr import VisualDRCfg
+
 
 @dataclass
 class SplitSpaceCameraCfg:
@@ -26,6 +28,7 @@ class SplitSpaceCameraCfg:
     contact_shadow: bool = False
     cams_per_world: int = 1
     max_scratch_cams: int = 8192
+    visual_dr: VisualDRCfg | None = None
 
     @classmethod
     def from_pinhole_params(
@@ -60,3 +63,7 @@ class CameraDataCompat:
     output: dict[str, torch.Tensor]
     pos_w: torch.Tensor
     quat_w: torch.Tensor
+    fov_deg: torch.Tensor | None = None
+    focal_px: torch.Tensor | None = None
+    principal_point_px: torch.Tensor | None = None
+    intrinsic_matrices: torch.Tensor | None = None

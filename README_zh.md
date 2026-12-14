@@ -77,7 +77,7 @@ uv run --frozen pyright
 
 ## 📚 文档
 
-[快速上手](docs/quickstart.md) · [安装指南](docs/installation.md) · [仿真器适配](docs/adapters.md) · [场景胶囊](docs/scene_capsules.md) · [架构设计](docs/architecture.md) · [示例](scripts/examples/README.md) · [发布流程](docs/releasing.md)
+[快速上手](docs/quickstart.md) · [安装指南](docs/installation.md) · [仿真器适配](docs/adapters.md) · [场景胶囊](docs/scene_capsules.md) · [视觉域随机化](docs/visual_dr.md) · [架构设计](docs/architecture.md) · [示例](scripts/examples/README.md) · [发布流程](docs/releasing.md)
 
 ## 🙏 致谢与引用
 

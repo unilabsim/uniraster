@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ctypes
+from typing import Any
 
 import numpy as np
 import torch
@@ -12,10 +13,11 @@ import torch
 from ..ops.compiler import ensure_uniraster_cuda_lib
 from .constants import CUDA_MAX_GRID_Y, MAX_TILE_TRIS, TILE_SZ
 from .geometry import DynamicMeshRegistry
+from .visual_dr import VisualDRCfg, VisualDRController
 
 
 class GBufferSplitSpaceSensor:
-    """Fuses pre-rendered background RGB-D with dynamic articulated meshes in GPU memory."""
+    """Fuse pre-rendered background RGB-D with dynamic meshes in GPU memory."""
 
     def __new__(
         cls,
@@ -27,6 +29,7 @@ class GBufferSplitSpaceSensor:
         exposure_scale: float = 0.96,
         cams_per_world: int = 1,
         device: str | torch.device = "cuda:0",
+        **kwargs: Any,
     ) -> GBufferSplitSpaceSensor:
         if cls is GBufferSplitSpaceSensor and str(device).lower().startswith("metal"):
             from .metal import MetalGBufferSplitSpaceSensor
@@ -44,6 +47,9 @@ class GBufferSplitSpaceSensor:
         exposure_scale: float = 0.96,
         cams_per_world: int = 1,
         device: str | torch.device = "cuda:0",
+        *,
+        max_depth_m: float = 25.0,
+        visual_dr: VisualDRCfg | None = None,
     ) -> None:
         self.dev = torch.device(device)
         lib_path = ensure_uniraster_cuda_lib(self.dev)
@@ -55,8 +61,21 @@ class GBufferSplitSpaceSensor:
             + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         )
         self._fn.restype = ctypes.c_int
+        self._fn_dr = self.lib.uniraster_cuda_render_gbuffer_dr_batch
+        self._fn_dr.argtypes = (
+            [ctypes.c_void_p] * 18
+            + [ctypes.c_int] * 6
+            + [ctypes.c_float, ctypes.c_float, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        )
+        self._fn_dr.restype = ctypes.c_int
+        self._fn_sensor_dr = self.lib.uniraster_cuda_apply_sensor_dr_batch
+        self._fn_sensor_dr.argtypes = (
+            [ctypes.c_void_p] * 6 + [ctypes.c_int] * 7 + [ctypes.c_uint64, ctypes.c_uint32, ctypes.c_void_p]
+        )
+        self._fn_sensor_dr.restype = ctypes.c_int
 
         md = dynamic_meshes.build_dict()
+        self.link_names = list(dynamic_meshes.link_names)
         self.num_links = int(md["num_links"])
         self.V = int(md["num_verts"])
         self.T = int(md["num_tris"])
@@ -64,6 +83,8 @@ class GBufferSplitSpaceSensor:
         self.fov_deg = float(fov_deg)
         self.exposure_scale = float(exposure_scale)
         self.cams_per_world = max(1, int(cams_per_world))
+        self.num_worlds = max(1, (self.max_envs + self.cams_per_world - 1) // self.cams_per_world)
+        self.max_depth_m = float(max_depth_m)
 
         with torch.cuda.device(self.dev):
             self.bg_rgb = torch.as_tensor(bg_rgb_u8, dtype=torch.uint8, device=self.dev).contiguous()
@@ -71,7 +92,6 @@ class GBufferSplitSpaceSensor:
             assert self.bg_rgb.ndim == 4 and self.bg_rgb.shape[-1] == 3
             self.H = int(self.bg_rgb.shape[1])
             self.W = int(self.bg_rgb.shape[2])
-
             self.v_pos = torch.from_numpy(md["v_pos"]).to(self.dev).contiguous()
             self.v_nrm = torch.from_numpy(md["v_nrm"]).to(self.dev).contiguous()
             self.v_col = torch.from_numpy(md["v_col"]).to(self.dev).contiguous()
@@ -81,15 +101,10 @@ class GBufferSplitSpaceSensor:
             tiles_x = (self.W + TILE_SZ - 1) // TILE_SZ
             tiles_y = (self.H + TILE_SZ - 1) // TILE_SZ
             num_tiles = tiles_x * tiles_y
-
             max_safe_grid_y = max(
-                self.cams_per_world,
-                (CUDA_MAX_GRID_Y // self.cams_per_world) * self.cams_per_world,
+                self.cams_per_world, (CUDA_MAX_GRID_Y // self.cams_per_world) * self.cams_per_world
             )
-            bytes_per_cam = max(
-                1,
-                num_tiles * MAX_TILE_TRIS * 4 + max(1, self.V) * 32 + num_tiles * 4 + 80,
-            )
+            bytes_per_cam = max(1, num_tiles * MAX_TILE_TRIS * 4 + max(1, self.V) * 32 + num_tiles * 4 + 80)
             try:
                 free_bytes, _ = torch.cuda.mem_get_info(self.dev)
                 out_bytes = self.max_envs * self.H * self.W * 8
@@ -119,6 +134,63 @@ class GBufferSplitSpaceSensor:
             self.out_rgbd_f16 = torch.empty(
                 (self.max_envs, self.H, self.W, 4), dtype=torch.float16, device=self.dev
             )
+            self.out_obs_rgbd_f16: torch.Tensor | None = None
+            self.visual_dr: VisualDRController | None = None
+            if visual_dr is not None and visual_dr.enabled:
+                self.visual_dr = VisualDRController(
+                    cfg=visual_dr,
+                    num_cams=self.max_envs,
+                    num_worlds=self.num_worlds,
+                    cams_per_world=self.cams_per_world,
+                    num_links=self.num_links,
+                    link_names=self.link_names,
+                    width=self.W,
+                    height=self.H,
+                    base_fov_deg=self.fov_deg,
+                    max_depth_m=self.max_depth_m,
+                    device=self.dev,
+                    allow_cam_geom_dr=False,
+                )
+                if visual_dr.has_sensor_post_dr:
+                    self.out_obs_rgbd_f16 = torch.empty_like(self.out_rgbd_f16)
+
+    def reset(self, env_ids: Any = None, seed: int | None = None, *, cam_ids: Any = None) -> None:
+        if self.visual_dr is not None:
+            self.visual_dr.reset(env_ids=env_ids, seed=seed, cam_ids=cam_ids)
+
+    def _apply_sensor_post_dr(self, clean: torch.Tensor, stream: int) -> torch.Tensor:
+        assert self.visual_dr is not None and self.out_obs_rgbd_f16 is not None
+        dr = self.visual_dr
+        n_cams = int(clean.shape[0])
+        obs = self.out_obs_rgbd_f16[:n_cams]
+        en_photo = int(dr.cfg.enable_photometric_dr and dr.photo_params is not None)
+        en_depth = int(dr.cfg.enable_depth_dr and dr.depth_params is not None)
+        for s in range(0, n_cams, CUDA_MAX_GRID_Y):
+            e = min(n_cams, s + CUDA_MAX_GRID_Y)
+            err = self._fn_sensor_dr(
+                clean[s:e].data_ptr(),
+                obs[s:e].data_ptr(),
+                dr.photo_params[s:e].data_ptr() if en_photo and dr.photo_params is not None else 0,
+                dr.depth_params[s:e].data_ptr() if en_depth and dr.depth_params is not None else 0,
+                dr.cam_base_seeds[s:e].data_ptr() if dr.cam_base_seeds is not None else 0,
+                dr.cam_frame_indices[s:e].data_ptr() if dr.cam_frame_indices is not None else 0,
+                e - s,
+                self.W,
+                self.H,
+                en_photo,
+                en_depth,
+                int(dr.cfg.needs_halo_tile),
+                s,
+                int(dr.active_seed) & 0xFFFFFFFFFFFFFFFF,
+                int(dr.frame_idx) & 0xFFFFFFFF,
+                stream,
+            )
+            if err != 0:
+                raise RuntimeError(f"UniRaster GBuffer sensor DR CUDA kernel failed with cudaError_t={err}")
+        dr.frame_idx += 1
+        if dr.cam_frame_indices is not None:
+            dr.cam_frame_indices[:n_cams].add_(1)
+        return obs
 
     def render(
         self,
@@ -126,6 +198,7 @@ class GBufferSplitSpaceSensor:
         cam_deg_gpu: torch.Tensor,
         bg_indices_gpu: torch.Tensor | None = None,
         rgbd: bool = True,
+        apply_sensor_dr: bool = True,
     ) -> torch.Tensor:
         n_cams = int(cam_deg_gpu.shape[0])
         assert n_cams <= self.max_envs
@@ -140,43 +213,11 @@ class GBufferSplitSpaceSensor:
             if self._scratch_cams >= k_cams
             else self._scratch_cams
         )
-        if n_cams <= step:
-            err = self._fn(
-                self.v_pos.data_ptr(),
-                self.v_nrm.data_ptr(),
-                self.v_col.data_ptr(),
-                self.v_link.data_ptr(),
-                self.tris.data_ptr(),
-                self.bg_rgb.data_ptr(),
-                self.bg_depth.data_ptr(),
-                poses_ctg.data_ptr(),
-                cam_ctg.data_ptr(),
-                bg_idx.data_ptr(),
-                self.cam_scratch.data_ptr(),
-                self.pv_scratch.data_ptr(),
-                self.tile_counts.data_ptr(),
-                self.tile_lists.data_ptr(),
-                out_buf.data_ptr(),
-                n_cams,
-                self.V,
-                self.T,
-                self.num_links,
-                self.W,
-                self.H,
-                self.fov_deg,
-                self.exposure_scale,
-                1 if rgbd else 0,
-                k_cams,
-                stream,
-            )
-            if err != 0:
-                raise RuntimeError(f"UniRaster GBuffer CUDA kernel failed with cudaError_t={err}")
-            return out_buf
+        use_3d_dr = self.visual_dr is not None and self.visual_dr.cfg.has_kernel_3d_dr
         for s in range(0, n_cams, step):
             e = min(n_cams, s + step)
-            chunk_n = e - s
-            poses_chunk = poses_ctg[s // k_cams : (e + k_cams - 1) // k_cams]
-            err = self._fn(
+            w_s, w_e = s // k_cams, (e + k_cams - 1) // k_cams
+            common = (
                 self.v_pos.data_ptr(),
                 self.v_nrm.data_ptr(),
                 self.v_col.data_ptr(),
@@ -184,15 +225,17 @@ class GBufferSplitSpaceSensor:
                 self.tris.data_ptr(),
                 self.bg_rgb.data_ptr(),
                 self.bg_depth.data_ptr(),
-                poses_chunk.data_ptr(),
+                poses_ctg[w_s:w_e].data_ptr(),
                 cam_ctg[s:e].data_ptr(),
                 bg_idx[s:e].data_ptr(),
+            )
+            tail = (
                 self.cam_scratch.data_ptr(),
                 self.pv_scratch.data_ptr(),
                 self.tile_counts.data_ptr(),
                 self.tile_lists.data_ptr(),
                 out_buf[s:e].data_ptr(),
-                chunk_n,
+                e - s,
                 self.V,
                 self.T,
                 self.num_links,
@@ -200,10 +243,24 @@ class GBufferSplitSpaceSensor:
                 self.H,
                 self.fov_deg,
                 self.exposure_scale,
-                1 if rgbd else 0,
+                int(rgbd),
                 k_cams,
                 stream,
             )
+            if use_3d_dr:
+                dr = self.visual_dr
+                assert dr is not None
+                err = self._fn_dr(
+                    *common,
+                    dr.link_mat_dr[w_s:w_e].data_ptr() if dr.link_mat_dr is not None else 0,
+                    dr.world_light_dr[w_s:w_e].data_ptr() if dr.world_light_dr is not None else 0,
+                    dr.world_table_dr[w_s:w_e].data_ptr() if dr.world_table_dr is not None else 0,
+                    *tail,
+                )
+            else:
+                err = self._fn(*common, *tail)
             if err != 0:
                 raise RuntimeError(f"UniRaster GBuffer CUDA kernel failed with cudaError_t={err}")
+        if rgbd and apply_sensor_dr and self.visual_dr is not None and self.visual_dr.cfg.has_sensor_post_dr:
+            return self._apply_sensor_post_dr(out_buf, stream)
         return out_buf

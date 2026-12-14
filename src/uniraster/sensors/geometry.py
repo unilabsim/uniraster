@@ -151,6 +151,49 @@ class DynamicMeshRegistry:
             name=name,
         )
 
+    def add_procedural_tabletop(
+        self,
+        size_xy_m: tuple[float, float] = (1.20, 1.40),
+        thickness_m: float = 0.04,
+        z_top_m: float = 0.0,
+        color_rgb: tuple[float, float, float] = (0.76, 0.60, 0.42),
+        name: str = "procedural_tabletop",
+    ) -> int:
+        """Add a world-space procedural tabletop whose material can be randomized per world."""
+        hx, hy = 0.5 * float(size_xy_m[0]), 0.5 * float(size_xy_m[1])
+        z0, z1 = float(z_top_m) - float(thickness_m), float(z_top_m)
+        verts = np.array(
+            [
+                [-hx, -hy, z0],
+                [hx, -hy, z0],
+                [hx, hy, z0],
+                [-hx, hy, z0],
+                [-hx, -hy, z1],
+                [hx, -hy, z1],
+                [hx, hy, z1],
+                [-hx, hy, z1],
+            ],
+            dtype=np.float32,
+        )
+        tris = np.array(
+            [
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 3, 7],
+                [2, 7, 6],
+                [1, 2, 6],
+                [1, 6, 5],
+                [3, 0, 4],
+                [3, 4, 7],
+            ],
+            dtype=np.int32,
+        )
+        return self.add_link_mesh(verts, tris, color_rgb=color_rgb, roughness=-2.0, name=name)
+
     def build_dict(self) -> dict[str, np.ndarray | int]:
         if self.num_links == 0:
             self.add_box_link((0.01, 0.01, 0.01), name="_dummy_hidden")

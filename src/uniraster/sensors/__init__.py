@@ -9,6 +9,7 @@ from typing import Any
 
 from .config import SplitSpaceCameraCfg
 from .geometry import DynamicMeshRegistry
+from .visual_dr import VisualDRCfg, VisualDRController
 
 _LAZY_SENSORS = {
     "SplitSpaceSensor": (".lightfield", "SplitSpaceSensor"),
@@ -17,7 +18,7 @@ _LAZY_SENSORS = {
     "MetalGBufferSplitSpaceSensor": (".metal", "MetalGBufferSplitSpaceSensor"),
 }
 
-__all__ = ["DynamicMeshRegistry", "SplitSpaceCameraCfg", *_LAZY_SENSORS]
+__all__ = ["DynamicMeshRegistry", "SplitSpaceCameraCfg", "VisualDRCfg", "VisualDRController", *_LAZY_SENSORS]
 
 
 def __getattr__(name: str) -> Any:

@@ -77,7 +77,7 @@ uv run --frozen pyright
 
 ## 📚 Documentation
 
-[Quickstart](docs/quickstart.md) · [Installation](docs/installation.md) · [Adapters](docs/adapters.md) · [Scene Capsules](docs/scene_capsules.md) · [Architecture](docs/architecture.md) · [Examples](scripts/examples/README.md) · [Releasing](docs/releasing.md)
+[Quickstart](docs/quickstart.md) · [Installation](docs/installation.md) · [Adapters](docs/adapters.md) · [Scene Capsules](docs/scene_capsules.md) · [Visual DR](docs/visual_dr.md) · [Architecture](docs/architecture.md) · [Examples](scripts/examples/README.md) · [Releasing](docs/releasing.md)
 
 ## 🙏 Acknowledgments & citation
 
