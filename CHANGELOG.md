@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Dependency:** relaxed `unisim-core` from `~=2.11.0` to `>=2.11.0,<3.0.0` so UniLab can adopt unisim-core 2.12.x (tactile contract) without a UniRaster release per minor; the batch-render contract the package declares (`UNISIM_PERCEPTION_CONTRACT_VERSION`) is unchanged in 2.12.0.
+
 ## 0.3.2 - 2026-12-15
 
 - **Fixed:** SplitSpace CUDA v4 `SharedTriV4` rasterization anchored barycentric edge functions to the global origin, causing FP32 cancellation on large world offsets and leaking back-face or background pixels along shared edges near sphere poles (issue #13). Edge equations are now anchored to vertex C with explicit FP32 arithmetic, keeping dynamic geometry watertight for both fixed and mounted 6-DoF cameras; adds regression coverage across resolutions `8×8`–`128×128`.
