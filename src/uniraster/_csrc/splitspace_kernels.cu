@@ -574,6 +574,7 @@ __global__ void k_raster_tiles(
     __half* __restrict__ out_rgbd_f16,             // [N_cams, H, W, 4] if mode == 1
     int N_cams,
     int V,
+    int T,
     int L,
     int W,
     int H,
@@ -646,7 +647,9 @@ __global__ void k_raster_tiles(
 
     int num_tiles = tiles_x * tiles_y;
     size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
-    int count = min(tile_counts[flat_tile], UNIRASTER_MAX_TILE_TRIS);
+    // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
+    bool tile_overflow = tile_counts[flat_tile] > UNIRASTER_MAX_TILE_TRIS;
+    int count = tile_overflow ? T : min(tile_counts[flat_tile], UNIRASTER_MAX_TILE_TRIS);
     const UniRasterProjVert* pv = pv_all + size_t(cam_i) * V;
 
     float sample_x = float(px) + 0.5f;
@@ -655,7 +658,7 @@ __global__ void k_raster_tiles(
     for (int base = 0; base < count; base += 32) {
         int chunk = min(32, count - base);
         if (lin_tid < chunk) {
-            int tri_id = tile_lists[flat_tile * UNIRASTER_MAX_TILE_TRIS + base + lin_tid];
+            int tri_id = tile_overflow ? base + lin_tid : tile_lists[flat_tile * UNIRASTER_MAX_TILE_TRIS + base + lin_tid];
             UniRasterProjVert a = pv[tris[tri_id * 3 + 0]];
             UniRasterProjVert b = pv[tris[tri_id * 3 + 1]];
             UniRasterProjVert c = pv[tris[tri_id * 3 + 2]];
@@ -929,6 +932,7 @@ __global__ void k_raster_lightfield_tiles(
     int S,
     int N_cams,
     int V,
+    int T,
     int L,
     int W,
     int H,
@@ -1094,7 +1098,9 @@ __global__ void k_raster_lightfield_tiles(
         if (HAS_DYNAMIC) {
             int num_tiles = tiles_x * tiles_y;
             size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
-            int count = min(tile_counts[flat_tile], UNIRASTER_MAX_TILE_TRIS);
+            // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
+            bool tile_overflow = tile_counts[flat_tile] > UNIRASTER_MAX_TILE_TRIS;
+            int count = tile_overflow ? T : min(tile_counts[flat_tile], UNIRASTER_MAX_TILE_TRIS);
             const UniRasterProjVert* pv = pv_all + size_t(cam_i) * V;
 
             float sample_x = float(px) + 0.5f;
@@ -1103,7 +1109,7 @@ __global__ void k_raster_lightfield_tiles(
             for (int base = 0; base < count; base += 32) {
                 int chunk = min(32, count - base);
                 if (lin_tid < chunk) {
-                    int tri_id = tile_lists[flat_tile * UNIRASTER_MAX_TILE_TRIS + base + lin_tid];
+                    int tri_id = tile_overflow ? base + lin_tid : tile_lists[flat_tile * UNIRASTER_MAX_TILE_TRIS + base + lin_tid];
                     UniRasterProjVert a = pv[tris[tri_id * 3 + 0]];
                     UniRasterProjVert b = pv[tris[tri_id * 3 + 1]];
                     UniRasterProjVert c = pv[tris[tri_id * 3 + 2]];
@@ -1617,7 +1623,7 @@ UNIRASTER_API int uniraster_cuda_render_gbuffer_batch(
         tile_counts_scratch, tile_lists_scratch,
         mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
         mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-        N_cams, V, L, W, H, tiles_x, tiles_y, mode
+        N_cams, V, T, L, W, H, tiles_x, tiles_y, mode
     );
 
     return int(cudaGetLastError());
@@ -1705,7 +1711,7 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_batch(
             tile_counts_scratch, tile_lists_scratch,
             mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
             mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group
+            P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group
         );
     } else {
         k_raster_lightfield_tiles<false><<<grd_r, blk_r, 0, stream>>>(
@@ -1713,7 +1719,7 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_batch(
             tile_counts_scratch, tile_lists_scratch,
             mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
             mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group
+            P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group
         );
     }
 
@@ -1768,7 +1774,7 @@ UNIRASTER_API int uniraster_cuda_render_gbuffer_dr_batch(
         tile_counts_scratch, tile_lists_scratch,
         mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
         mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-        N_cams, V, L, W, H, tiles_x, tiles_y, mode, world_table_dr
+        N_cams, V, T, L, W, H, tiles_x, tiles_y, mode, world_table_dr
     );
     return int(cudaGetLastError());
 }
@@ -1829,7 +1835,7 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_dr_batch(
             poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
             mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
             mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
+            P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
         );
     } else {
         k_raster_lightfield_tiles<false><<<grd_r, blk_r, 0, stream>>>(
@@ -1837,7 +1843,7 @@ UNIRASTER_API int uniraster_cuda_render_lightfield_dr_batch(
             poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
             mode == 0 ? reinterpret_cast<uint8_t*>(out_frames) : nullptr,
             mode == 1 ? reinterpret_cast<__half*>(out_frames) : nullptr,
-            P, S, N_cams, V, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
+            P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, shadow_mode, mode, tiles_per_group, world_table_dr
         );
     }
     return int(cudaGetLastError());
@@ -2486,6 +2492,7 @@ __global__ void __launch_bounds__(256, 4) k_raster_fixed_bg_v4(
     int N_cams,
     int num_cameras,
     int V,
+    int T,
     int L,
     int W,
     int H,
@@ -2518,7 +2525,9 @@ __global__ void __launch_bounds__(256, 4) k_raster_fixed_bg_v4(
         bool valid_px = (px < W && py < H);
 
         size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
-        int count = HAS_DYNAMIC ? min(tile_counts[flat_tile], max_tile_tris) : 0;
+        // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
+    bool tile_overflow = HAS_DYNAMIC && tile_counts[flat_tile] > max_tile_tris;
+        int count = tile_overflow ? T : (HAS_DYNAMIC ? min(tile_counts[flat_tile], max_tile_tris) : 0);
 
         if (!HAS_DYNAMIC || count == 0) {
             if (valid_px) {
@@ -2537,7 +2546,7 @@ __global__ void __launch_bounds__(256, 4) k_raster_fixed_bg_v4(
         for (int base = 0; base < count; base += 32) {
             int chunk = min(32, count - base);
             if (lin_tid < chunk) {
-                int tri_id = int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
+                int tri_id = tile_overflow ? base + lin_tid : int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
                 SharedTriV4 st;
                 load_shared_tri_v4(pv, tris, tri_id, st);
                 s_tris[lin_tid] = st;
@@ -2646,6 +2655,7 @@ __global__ void __launch_bounds__(256, 3) k_raster_lightfield_tiles_v4(
     int S,
     int N_cams,
     int V,
+    int T,
     int L,
     int W,
     int H,
@@ -2759,14 +2769,16 @@ __global__ void __launch_bounds__(256, 3) k_raster_lightfield_tiles_v4(
             // Ultra-Fast Path: Foreground-First Dynamic Rasterizer + Unified RGBA16F Cubemap TMU
             if (HAS_DYNAMIC) {
                 size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
-                int count = min(tile_counts[flat_tile], max_tile_tris);
+                // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
+                bool tile_overflow = tile_counts[flat_tile] > max_tile_tris;
+                int count = tile_overflow ? T : min(tile_counts[flat_tile], max_tile_tris);
                 if (count > 0) {
                     float sample_x = float(px) + 0.5f;
                     float sample_y = float(py) + 0.5f;
                     for (int base = 0; base < count; base += 32) {
                         int chunk = min(32, count - base);
                         if (lin_tid < chunk) {
-                            int tri_id = int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
+                            int tri_id = tile_overflow ? base + lin_tid : int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
                             SharedTriV4 st;
                             load_shared_tri_v4(pv, tris, tri_id, st);
                             s_tris[lin_tid] = st;
@@ -2941,7 +2953,9 @@ __global__ void __launch_bounds__(256, 3) k_raster_lightfield_tiles_v4(
 
             if (HAS_DYNAMIC) {
                 size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
-                int count = min(tile_counts[flat_tile], max_tile_tris);
+                // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
+                bool tile_overflow = tile_counts[flat_tile] > max_tile_tris;
+                int count = tile_overflow ? T : min(tile_counts[flat_tile], max_tile_tris);
                 if (count > 0) {
                     float sample_x = float(px) + 0.5f;
                     float sample_y = float(py) + 0.5f;
@@ -2949,7 +2963,7 @@ __global__ void __launch_bounds__(256, 3) k_raster_lightfield_tiles_v4(
                     for (int base = 0; base < count; base += 32) {
                         int chunk = min(32, count - base);
                         if (lin_tid < chunk) {
-                            int tri_id = int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
+                            int tri_id = tile_overflow ? base + lin_tid : int(tile_lists[flat_tile * size_t(max_tile_tris) + base + lin_tid]);
                             SharedTriV4 st;
                             load_shared_tri_v4(pv, tris, tri_id, st);
                             s_tris[lin_tid] = st;
@@ -3117,20 +3131,20 @@ static int launch_lightfield_v4_core(
             if (has_tabletop) {
                 k_raster_fixed_bg_v4<true, true, TileIdxT><<<total_blocks, blk_r, 0, stream>>>(
                     bg_u2, cam_scratch, poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
-                    out_u2, N_cams, num_cameras_fixed, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    out_u2, N_cams, num_cameras_fixed, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     tiles_per_group, num_groups, world_table_dr
                 );
             } else {
                 k_raster_fixed_bg_v4<true, false, TileIdxT><<<total_blocks, blk_r, 0, stream>>>(
                     bg_u2, cam_scratch, poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
-                    out_u2, N_cams, num_cameras_fixed, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    out_u2, N_cams, num_cameras_fixed, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     tiles_per_group, num_groups, nullptr
                 );
             }
         } else {
             k_raster_fixed_bg_v4<false, false, TileIdxT><<<total_blocks, blk_r, 0, stream>>>(
                 bg_u2, cam_scratch, poses, tris, pv_scratch, tile_counts_scratch, tile_lists_scratch,
-                out_u2, N_cams, num_cameras_fixed, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                out_u2, N_cams, num_cameras_fixed, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                 tiles_per_group, num_groups, nullptr
             );
         }
@@ -3157,7 +3171,7 @@ static int launch_lightfield_v4_core(
                     probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                     cm_lin, cm_nn, cam_scratch, poses, tris, pv_scratch,
                     tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                    P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     shadow_mode, mode, tiles_per_group, num_groups, world_table_dr
                 );
             } else {
@@ -3165,7 +3179,7 @@ static int launch_lightfield_v4_core(
                     probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                     cm_lin, cm_nn, cam_scratch, poses, tris, pv_scratch,
                     tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                    P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     shadow_mode, mode, tiles_per_group, num_groups, nullptr
                 );
             }
@@ -3175,7 +3189,7 @@ static int launch_lightfield_v4_core(
                     probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                     0, 0, cam_scratch, poses, tris, pv_scratch,
                     tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                    P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     shadow_mode, mode, tiles_per_group, num_groups, world_table_dr
                 );
             } else {
@@ -3183,7 +3197,7 @@ static int launch_lightfield_v4_core(
                     probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                     0, 0, cam_scratch, poses, tris, pv_scratch,
                     tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                    P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     shadow_mode, mode, tiles_per_group, num_groups, nullptr
                 );
             }
@@ -3194,7 +3208,7 @@ static int launch_lightfield_v4_core(
                 probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                 cm_lin, cm_nn, cam_scratch, poses, tris, pv_scratch,
                 tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                 shadow_mode, mode, tiles_per_group, num_groups, nullptr
             );
         } else {
@@ -3202,7 +3216,7 @@ static int launch_lightfield_v4_core(
                 probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                 0, 0, cam_scratch, poses, tris, pv_scratch,
                 tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                 shadow_mode, mode, tiles_per_group, num_groups, nullptr
             );
         }
