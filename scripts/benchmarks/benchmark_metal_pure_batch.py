@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Measure Metal GPU-only batch rendering from 8 through 1024 environments.
 
 Run from the package directory:

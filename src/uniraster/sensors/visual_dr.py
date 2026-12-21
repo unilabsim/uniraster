@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Vectorized GPU Visual Domain Randomization (Visual DR) for Pixel-E2E Sim-to-Real Training.
 
 Architecture:

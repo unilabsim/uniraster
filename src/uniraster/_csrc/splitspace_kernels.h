@@ -1,5 +1,5 @@
 // Copyright 2026 The SpatialRT Team. All Rights Reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 //
 // Pure-CUDA SplitSpace Operator Header (sm_80 / sm_86 / sm_89 / sm_90+)
 // Zero graphics-API, zero Vulkan/OpenGL context, and zero hardware RT-Core dependency.

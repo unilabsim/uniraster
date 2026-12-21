@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Pure Metal GPU batch benchmark for the four complex MuJoCo showcase scenes.
 
 Run from the repository root after `uv sync --extra mujoco --extra media`:

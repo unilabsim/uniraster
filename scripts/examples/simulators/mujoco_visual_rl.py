@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """MuJoCo (`mujoco>=3.1`) + Pure-CUDA SplitSpace Batched Visual RL Example (Zero OpenGL/EGL Needed).
 
 Uses the demo-only bridge in `scripts/examples/mujoco_demo.py`. Run from the repository root:

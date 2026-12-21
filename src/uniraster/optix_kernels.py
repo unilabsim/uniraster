@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Warp and OptiX kernels for the backend-neutral batch renderer."""
 
 from __future__ import annotations

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **License:** relicensed from Apache-2.0 to MITNC-1.0 (MIT + NO CLAUDE; SPDX `LicenseRef-MITNC-1.0`). The per-file SPDX headers now carry `LicenseRef-MITNC-1.0`; copyright ownership is unchanged.
+
 ## 0.3.4 - 2026-12-21
 
 - **Performance:** optimized SplitSpace CUDA triangle coverage, early occlusion rejection, shared-memory triangle batching, and single-probe software sampling. RTX 4090 benchmarks show 12.7%–42.9% higher dense-scene throughput and 14.1% higher single-probe software-fallback throughput, with bit-identical FP16 RGB-D output across the comparison matrix.

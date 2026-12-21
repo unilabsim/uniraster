@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Non-RTX Pure-PyTorch GPU Scene Capsule Baker & Zero-Dependency OBJ/STL/URDF Loader.
 
 Bakes high-fidelity `360-deg RGB-D` Spherical Light-Field Probes + Exact-EDT `3D-ESDF`

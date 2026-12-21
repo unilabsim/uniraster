@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Consumer conformance with the UniSim perception contract (#632).
 
 UniRaster runs through ``PerceptionStack``, the frozen reference consumer of

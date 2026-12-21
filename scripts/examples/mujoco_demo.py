@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Demo-only MuJoCo (`mujoco>=3.1`) CPU/Metal and MJX/CUDA SplitSpace RGB-D bridge.
 
 This is the sensor-level path for a bare MuJoCo or MJX loop. For a simulator that

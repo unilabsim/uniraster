@@ -1,5 +1,5 @@
 // Copyright 2026 The SpatialRT Team. All Rights Reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 //
 // Native Metal compute backend for SplitSpace. All public entry points are C ABI
 // so Python can use the renderer without a PyTorch C++/Objective-C++ extension.

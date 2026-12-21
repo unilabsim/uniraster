@@ -7,7 +7,7 @@
 [![PyPI 版本](https://img.shields.io/pypi/v/uniraster?color=blue)](https://pypi.org/project/uniraster/)
 [![CI 状态](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml/badge.svg)](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml)
 [![Python 版本](https://img.shields.io/pypi/pyversions/uniraster)](https://pypi.org/project/uniraster/)
-[![许可证：Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-yellow.svg)](LICENSE)
+[![许可证：MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 ## 💡 概述
 
@@ -108,4 +108,4 @@ UniRaster 的 SplitSpace 算子与原生 CUDA/HIP/Metal kernel 派生自 [Spatia
 
 ## ⚖️ 许可证
 
-[Apache License 2.0](LICENSE)
+[MITNC-1.0](LICENSE)（MIT + NO CLAUDE）

@@ -1,5 +1,5 @@
 // Copyright 2026 The SpatialRT Team. All Rights Reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 //
 // Optional PyTorch C++ / pybind11 bindings for custom ahead-of-time builds.
 // is set. When omitted, `uniraster.ops.compiler` compiles `splitspace_kernels.cu` via `nvcc`

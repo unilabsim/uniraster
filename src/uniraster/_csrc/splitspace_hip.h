@@ -1,5 +1,5 @@
 // Copyright 2026 The SpatialRT Team. All Rights Reserved.
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
 //
 // Linux HIP entry points use the existing Python ctypes ABI. The cuda
 // symbol prefix keeps the sensor bindings compatible across PyTorch builds.

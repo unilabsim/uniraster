@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """UniRaster Command-Line Interface (`uniraster info`, `compile`, `inspect`, `smoke-test`, `benchmark`)."""
 
 from __future__ import annotations

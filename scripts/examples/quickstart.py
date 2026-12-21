@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """30-Second Standalone UniRaster Quickstart (Zero External Assets or Graphics Drivers Required).
 
 Bakes a 16-probe 360-deg RGB-D + Exact-EDT 3D-ESDF arena capsule directly on your CUDA GPU,

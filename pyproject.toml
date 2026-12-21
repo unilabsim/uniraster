@@ -7,7 +7,7 @@ name = "uniraster"
 version = "0.3.4"
 description = "SplitSpace batch camera renderer plugin for UniSim, with CUDA, ROCm and Metal backends"
 readme = "README.md"
-license = "Apache-2.0"
+license = "LicenseRef-MITNC-1.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [

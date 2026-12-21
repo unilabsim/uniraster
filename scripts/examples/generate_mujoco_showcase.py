@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Generate a complex, physics-driven MuJoCo CPU + native Metal RGB-D showcase.
 
 Run from the repository root after `uv sync --extra mujoco --extra media`:

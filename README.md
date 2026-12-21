@@ -7,7 +7,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/uniraster?color=blue)](https://pypi.org/project/uniraster/)
 [![CI status](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml/badge.svg)](https://github.com/unilabsim/uniraster/actions/workflows/ci.yml)
 [![Python versions](https://img.shields.io/pypi/pyversions/uniraster)](https://pypi.org/project/uniraster/)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 ## 💡 Overview
 
@@ -105,4 +105,4 @@ UniRaster's SplitSpace operator and native CUDA/HIP/Metal kernels are derived fr
 
 ## ⚖️ License
 
-[Apache License 2.0](LICENSE)
+[MITNC-1.0](LICENSE) (MIT + NO CLAUDE)

@@ -1,5 +1,5 @@
 # Copyright 2026 The SpatialRT Team. All Rights Reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Runtime WorldMutator API for counterfactual spatial intervention and deterministic rollback.
 
 Maintains a deterministic in-memory counterfactual delta log and compiles dynamic obstacles
