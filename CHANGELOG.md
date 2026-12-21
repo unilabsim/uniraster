@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-21
+
+- **Performance:** optimized SplitSpace CUDA triangle coverage, early occlusion rejection, shared-memory triangle batching, and single-probe software sampling. RTX 4090 benchmarks show 12.7%–42.9% higher dense-scene throughput and 14.1% higher single-probe software-fallback throughput, with bit-identical FP16 RGB-D output across the comparison matrix.
 - **Fixed:** SplitSpace CUDA tiles that exceed the 4096-triangle list capacity now rasterize the complete triangle set instead of dropping arbitrary surfaces. Normal tiles keep the bounded-list fast path; overflow affects only the tiles that need it, restoring correct nearest-surface depth for dense articulated meshes.
+
+## 0.3.3 - 2026-12-18
+
 - **Dependency:** relaxed `unisim-core` from `~=2.11.0` to `>=2.11.0,<3.0.0` so UniLab can adopt unisim-core 2.12.x (tactile contract) without a UniRaster release per minor; the batch-render contract the package declares (`UNISIM_PERCEPTION_CONTRACT_VERSION`) is unchanged in 2.12.0.
 
 ## 0.3.2 - 2026-12-15
