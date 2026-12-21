@@ -2533,7 +2533,7 @@ __global__ void __launch_bounds__(256, 4) k_raster_fixed_bg_v4(
 
         size_t flat_tile = size_t(cam_i) * num_tiles + tile_idx;
         // Truncated tile lists are not depth-safe; overflow tiles scan the full triangle set.
-    bool tile_overflow = HAS_DYNAMIC && tile_counts[flat_tile] > max_tile_tris;
+        bool tile_overflow = HAS_DYNAMIC && tile_counts[flat_tile] > max_tile_tris;
         int count = tile_overflow ? T : (HAS_DYNAMIC ? min(tile_counts[flat_tile], max_tile_tris) : 0);
 
         if (!HAS_DYNAMIC || count == 0) {
@@ -3241,7 +3241,7 @@ static int launch_lightfield_v4_core(
                     probes_pos_cm, probes_rgb, probes_rad_cm, cudaTextureObject_t(rgb_texture),
                     0, 0, cam_scratch, poses, tris, pv_scratch,
                     tile_counts_scratch, tile_lists_scratch, out_u8, out_f16,
-                    P, S, N_cams, V, L, W, H, tiles_x, tiles_y, max_tile_tris,
+                    P, S, N_cams, V, T, L, W, H, tiles_x, tiles_y, max_tile_tris,
                     shadow_mode, mode, tiles_per_group, num_groups, nullptr
                 );
             } else {
